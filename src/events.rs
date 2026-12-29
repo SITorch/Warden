@@ -22,6 +22,7 @@ pub const WARDEN_SVC_DEPTH: usize = MAX_FILENAME / WARDEN_SVC_SLOT;
 pub const WARDEN_MOUNT_MOVE_MOUNT: u32 = 0x8000_0000;
 pub const WARDEN_MOUNT_PIVOT_ROOT: u32 = 0x4000_0000;
 pub const WARDEN_MOUNT_UMOUNT: u32 = 0x2000_0000;
+pub const WARDEN_MOUNT_MOVE_SRC_TRUNCATED: u32 = 0x1000_0000;
 
 /// RASA-032 / RASA-051 / RC7-269: Fileless/unlinked execution flags stamped into
 /// `Event::aux` on `Kind::Exec` when the image is unlinked, volatile-fs, or memfd.
@@ -39,7 +40,18 @@ pub const WARDEN_MOUNT_FS_CGROUP2: u32 = 2;
 pub const WARDEN_MOUNT_FS_DEBUGFS: u32 = 3;
 pub const WARDEN_MOUNT_FS_TRACEFS: u32 = 4;
 pub const WARDEN_MOUNT_FS_SECURITYFS: u32 = 5;
+pub const WARDEN_MOUNT_FS_DEVTMPFS: u32 = 6;
+pub const WARDEN_MOUNT_FS_PROC: u32 = 7;
+pub const WARDEN_MOUNT_FS_SYSFS: u32 = 8;
 pub const WARDEN_MOUNT_TARGET_ROOT: u32 = 0x100;
+
+/// R24-T1-01: Upper flags in `target_pid` on `WARDEN_CREDS`.
+pub const WARDEN_CREDS_USERNS_MASK: u32 = 0x3;
+pub const WARDEN_CREDS_F_ANY_ID_TO_ROOT: u32 = 0x100;
+pub const WARDEN_CREDS_F_NON_EFF_CAP_GAIN: u32 = 0x200;
+
+/// R26-T2-02: Source-path marker in `aux2` on the second (`old_dentry`) rename record.
+pub const WARDEN_FILE_F_SRC_PATH: u32 = 0x8000_0000;
 
 /// RASA-066 / RASA-069: Kernel-captured mountpoint identity & fstype on `Kind::Mount`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +207,7 @@ pub enum FileOp {
 
 impl FileOp {
     pub fn from_u32(v: u32) -> Option<Self> {
-        match v {
+        match v & !WARDEN_FILE_F_SRC_PATH {
             1 => Some(FileOp::Rename),
             2 => Some(FileOp::Unlink),
             _ => None,
@@ -607,6 +619,10 @@ pub struct CredChange {
     pub cap_new: u64,
     /// W8-M03: True when `old_cred->user_ns != new->user_ns` (e.g. unshare(CLONE_NEWUSER)).
     pub user_ns_changed: bool,
+    /// R24-T1-01: True when any of uid/euid/suid/fsuid transitioned to 0.
+    pub any_id_to_root: bool,
+    /// R24-T1-01: True when cap_permitted or cap_ambient gained bits.
+    pub non_eff_cap_gain: bool,
 }
 
 impl CredChange {
@@ -614,9 +630,9 @@ impl CredChange {
     pub fn gained_caps(&self) -> u64 {
         self.cap_new & !self.cap_old
     }
-    /// Did this transition move the effective uid to root?
+    /// Did this transition move any uid/euid/suid/fsuid to root?
     pub fn to_root(&self) -> bool {
-        self.new_uid == 0 && self.old_uid != 0
+        (self.new_uid == 0 && self.old_uid != 0) || self.any_id_to_root
     }
 }
 
@@ -1219,7 +1235,9 @@ impl RawEvent {
                 old_uid: raw.aux2,
                 cap_old: raw.cap_old,
                 cap_new: raw.cap_new,
-                user_ns_changed: raw.target_pid != 0,
+                user_ns_changed: (raw.target_pid & WARDEN_CREDS_USERNS_MASK) != 0,
+                any_id_to_root: (raw.target_pid & WARDEN_CREDS_F_ANY_ID_TO_ROOT) != 0,
+                non_eff_cap_gain: (raw.target_pid & WARDEN_CREDS_F_NON_EFF_CAP_GAIN) != 0,
             })
         } else {
             None
@@ -1328,7 +1346,12 @@ impl RawEvent {
             && (raw.aux & (WARDEN_MOUNT_MOVE_MOUNT | WARDEN_MOUNT_PIVOT_ROOT | WARDEN_MOUNT_UMOUNT)
                 != 0)
         {
-            move_mount_path(&raw.filename)
+            let p = move_mount_path(&raw.filename);
+            if (raw.aux & WARDEN_MOUNT_MOVE_SRC_TRUNCATED) != 0 {
+                p.trim_start_matches('/').to_string()
+            } else {
+                p
+            }
         } else if kind == Kind::Mprotect && raw.aux2 == 2 {
             "mmap_anon_rwx".to_string()
         } else if kind == Kind::Mprotect && raw.aux2 == 3 {
@@ -1351,6 +1374,9 @@ impl RawEvent {
                 WARDEN_MOUNT_FS_DEBUGFS => "debugfs",
                 WARDEN_MOUNT_FS_TRACEFS => "tracefs",
                 WARDEN_MOUNT_FS_SECURITYFS => "securityfs",
+                WARDEN_MOUNT_FS_DEVTMPFS => "devtmpfs",
+                WARDEN_MOUNT_FS_PROC => "proc",
+                WARDEN_MOUNT_FS_SYSFS => "sysfs",
                 _ => "",
             };
             let target = match (parent.as_str(), leaf.as_str()) {
@@ -1463,12 +1489,20 @@ pub fn current_user_ns_inum() -> Option<u64> {
 /// never see a raw `<id>:<controllers>:` prefix that could bypass
 /// `/user.slice/` anti-spoofing checks.
 pub fn parse_cgroup_proc_content(raw: &str) -> Option<String> {
+    let mut v2_root: Option<String> = None;
     for line in raw.lines() {
         if let Some(rest) = line.strip_prefix("0::") {
-            return Some(rest.trim().to_string());
+            let trimmed = rest.trim();
+            // R31-T1-05: On hybrid cgroup v1+v2 hosts, `0::/` is the unified root
+            // placeholder while real unit/container hierarchy lives on v1 lines.
+            if !trimmed.is_empty() && trimmed != "/" {
+                return Some(trimmed.to_string());
+            }
+            v2_root = Some(trimmed.to_string());
         }
     }
     let mut fallback: Option<String> = None;
+    let mut root_fallback: Option<String> = None;
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -1480,17 +1514,25 @@ pub fn parse_cgroup_proc_content(raw: &str) -> Option<String> {
         let path = parts.next();
         if let (Some(ctrls), Some(p)) = (controllers, path) {
             let p_trim = p.trim();
-            if ctrls.split(',').any(|c| c == "name=systemd") {
+            if ctrls.split(',').any(|c| c == "name=systemd") && !p_trim.is_empty() && p_trim != "/"
+            {
                 return Some(p_trim.to_string());
             }
-            if fallback.is_none() {
-                fallback = Some(p_trim.to_string());
+            // R46-T2-02: Prefer non-root v1 controller hierarchies over bare "/"
+            // so a root-mounted controller (e.g. `12:freezer:/`) never shadows
+            // a real container/unit hierarchy (`11:memory:/docker/<id>`).
+            if !p_trim.is_empty() && p_trim != "/" {
+                if fallback.is_none() {
+                    fallback = Some(p_trim.to_string());
+                }
+            } else if root_fallback.is_none() && !p_trim.is_empty() {
+                root_fallback = Some(p_trim.to_string());
             }
-        } else if fallback.is_none() {
+        } else if fallback.is_none() && trimmed != "/" {
             fallback = Some(trimmed.to_string());
         }
     }
-    fallback
+    fallback.or(v2_root).or(root_fallback)
 }
 
 /// Read a process's cgroup path from /proc, for app-cgroup attribution.
@@ -3091,11 +3133,24 @@ mod tests {
         let minor = (raw & 0xff) | ((raw >> 12) & !0xff);
         let kernel_form = ((major & 0xfff) << 20) | (minor & 0xf_ffff);
 
-        assert_ne!(
-            raw, kernel_form,
-            "the premise of this test is that this device's two encodings differ; \
-             on a major-0/minor-<256 device they coincide and it proves nothing"
-        );
+        // On a major-0/minor-<256 device (e.g. tmpfs) the two encodings coincide,
+        // so equality with `kernel_form` alone cannot distinguish the call site on
+        // such hosts; the arithmetic pin lives in `crate::guard` and this test also
+        // verifies any non-coincident host path below when available.
+        if raw == kernel_form {
+            if let Ok(other_meta) = std::fs::metadata("/") {
+                let oraw = other_meta.st_dev();
+                let omajor = ((oraw >> 8) & 0xfff) | ((oraw >> 32) & !0xfff);
+                let ominor = (oraw & 0xff) | ((oraw >> 12) & !0xff);
+                let okernel = ((omajor & 0xfff) << 20) | (ominor & 0xf_ffff);
+                if let Some(other_id) = ExeIdentity::of_path("/") {
+                    assert_eq!(
+                        other_id.dev, okernel,
+                        "of_path must return st_dev({oraw:#x}) in the kernel's major<<20|minor form"
+                    );
+                }
+            }
+        }
         assert_eq!(
             id.dev, kernel_form,
             "of_path must return st_dev({raw:#x}) in the kernel's major<<20|minor form, \

@@ -2093,3 +2093,71 @@ api_key = "test-token-1234567890abcdef"
     cfg.cloud_control.allow_global_unscoped_tenant = true;
     assert!(cfg.validate().is_ok());
 }
+
+#[test]
+fn wave2_bridge_and_heartbeat_tls_reject_symlinks() {
+    let dir = std::env::temp_dir().join(format!("warden-wave2-tls-symlink-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let real_ca = dir.join("real-ca.pem");
+    let real_cert = dir.join("real-cert.pem");
+    let real_key = dir.join("real-key.pem");
+    let link_ca = dir.join("link-ca.pem");
+    for f in [&real_ca, &real_cert, &real_key] {
+        std::fs::write(f, "dummy-pem").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&real_ca, &link_ca).unwrap();
+    }
+
+    let bridge_toml = format!(
+        "mode = \"observe\"\n[bridge]\nurl = \"https://collector.example.com:8443/events\"\napi_key = \"secret-key-0123456789\"\ntls_ca_file = \"{}\"\ntls_cert_file = \"{}\"\ntls_key_file = \"{}\"\n",
+        link_ca.display(),
+        real_cert.display(),
+        real_key.display()
+    );
+    let bcfg: Config = toml::from_str(&bridge_toml).unwrap();
+    let berr = format!(
+        "{:#}",
+        bcfg.validate().expect_err(
+            "R9-H-02: bridge.tls_ca_file symlink must be rejected via dirfd O_NOFOLLOW"
+        )
+    );
+    assert!(
+        berr.contains("bridge.tls_ca_file")
+            && (berr.contains("secure openat") || berr.contains("symlink")),
+        "expected bridge.tls_ca_file secure openat/symlink error, got: {berr}"
+    );
+
+    let hb_toml = format!(
+        "mode = \"observe\"\n[heartbeat]\nurl = \"https://collector.example.com:8443/hb\"\napi_key = \"secret-key-0123456789\"\ntls_ca_file = \"{}\"\ntls_cert_file = \"{}\"\ntls_key_file = \"{}\"\n",
+        link_ca.display(),
+        real_cert.display(),
+        real_key.display()
+    );
+    let hcfg: Config = toml::from_str(&hb_toml).unwrap();
+    let herr = format!(
+        "{:#}",
+        hcfg.validate().expect_err(
+            "R9-H-02: heartbeat.tls_ca_file symlink must be rejected via dirfd O_NOFOLLOW"
+        )
+    );
+    assert!(
+        herr.contains("heartbeat.tls_ca_file")
+            && (herr.contains("secure openat") || herr.contains("symlink")),
+        "expected heartbeat.tls_ca_file secure openat/symlink error, got: {herr}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

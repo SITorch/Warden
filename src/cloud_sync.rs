@@ -233,12 +233,49 @@ struct WireShunEntry {
     reason: String,
 }
 
+/// R25-T3-01: Reject shun-delta payloads carrying more than 256 entries DURING
+/// JSON deserialization (before heap amplification, hashing, or Ed25519 work).
+const MAX_WIRE_SHUN_ENTRIES: usize = 256;
+
+fn deserialize_bounded_shun_entries<'de, D>(deserializer: D) -> Result<Vec<WireShunEntry>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct BoundedVecVisitor;
+    impl<'de> serde::de::Visitor<'de> for BoundedVecVisitor {
+        type Value = Vec<WireShunEntry>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            write!(
+                f,
+                "a sequence of at most {MAX_WIRE_SHUN_ENTRIES} shun entries"
+            )
+        }
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            let cap = seq.size_hint().unwrap_or(0).min(MAX_WIRE_SHUN_ENTRIES);
+            let mut out = Vec::with_capacity(cap);
+            while let Some(elem) = seq.next_element::<WireShunEntry>()? {
+                if out.len() >= MAX_WIRE_SHUN_ENTRIES {
+                    return Err(serde::de::Error::custom(format!(
+                        "shun-delta exceeds maximum {MAX_WIRE_SHUN_ENTRIES} entries"
+                    )));
+                }
+                out.push(elem);
+            }
+            Ok(out)
+        }
+    }
+    deserializer.deserialize_seq(BoundedVecVisitor)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct WireShunDelta {
     id: String,
     tenant_id: String,
     version: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_bounded_shun_entries")]
     entries: Vec<WireShunEntry>,
     sha256_hex: String,
     signature_ed25519: String,
@@ -586,29 +623,50 @@ impl OriginTarget {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, ""),
         };
-        let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        // L4-03: bridge.rs rejects userinfo and unbracketed IPv6; stay consistent
+        // rather than silently stripping credentials or splitting IPv6 on ':'.
+        if authority.contains('@') {
+            anyhow::bail!("cloud_control: bridge.url must not contain userinfo ('@')");
+        }
+        if !authority.starts_with('[') && authority.matches(':').count() > 1 {
+            anyhow::bail!(
+                "cloud_control: unbracketed IPv6 literal in bridge.url; write it as [addr]:port"
+            );
+        }
         let default_port = if use_tls { 443 } else { 80 };
         let (host, port) = if let Some(b) = authority.strip_prefix('[') {
             let (h, after) = b
                 .split_once(']')
                 .ok_or_else(|| anyhow::anyhow!("malformed IPv6 origin authority"))?;
-            let bare = h.split('%').next().unwrap_or(h).to_string();
-            let port = if let Some(p) = after.strip_prefix(':') {
-                p.parse::<u16>()?
-            } else {
-                default_port
+            // Validate bracket literal and optional RFC 6874 zone via the shared
+            // canonical parser; any trailing garbage after ']' fails closed.
+            let parsed = crate::net_canon::parse_canonical_ip(h)
+                .ok_or_else(|| anyhow::anyhow!("invalid bracketed IPv6 origin literal"))?;
+            let port = match after {
+                "" => default_port,
+                tail => {
+                    let p = tail
+                        .strip_prefix(':')
+                        .ok_or_else(|| anyhow::anyhow!("malformed IPv6 origin authority"))?;
+                    if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                        anyhow::bail!("invalid origin port");
+                    }
+                    p.parse::<u16>()?
+                }
             };
-            (bare, port)
+            (parsed.to_string(), port)
         } else if let Some((h, p)) = authority.rsplit_once(':') {
-            if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
-                (h.to_string(), p.parse::<u16>()?)
-            } else {
-                (authority.to_string(), default_port)
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                anyhow::bail!("invalid origin port");
             }
+            (h.to_string(), p.parse::<u16>()?)
         } else {
             (authority.to_string(), default_port)
         };
-        if host.is_empty() || host.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        if host.is_empty()
+            || host.bytes().any(|b| b <= 0x20 || b == 0x7f)
+            || host.chars().any(char::is_control)
+        {
             anyhow::bail!("cloud_control: invalid origin host");
         }
         let host_header = if host.contains(':') {
@@ -656,8 +714,7 @@ struct ControlHttpClient {
 /// Never emit a configured hostname SNI when dialing an IP literal (L-2), matching
 /// `bridge.rs` / `heartbeat.rs`. Empty/whitespace overrides fall back to `host`.
 fn tls_identity_for_origin<'a>(host: &'a str, configured_sni: Option<&'a str>) -> &'a str {
-    let bare = host.split('%').next().unwrap_or(host);
-    if bare.parse::<std::net::IpAddr>().is_ok() {
+    if crate::net_canon::parse_canonical_ip(host).is_some() {
         host
     } else {
         configured_sni
@@ -924,12 +981,17 @@ fn consume_sse_http_stream<R: Read>(
     running: &AtomicBool,
     wake: &AtomicBool,
 ) -> anyhow::Result<u16> {
-    // 1. Read HTTP response headers up to 16 KiB.
+    // 1. Read HTTP response headers up to 16 KiB with a bounded wall-clock deadline.
+    // R19-T3-06: Enforce strict 15s header deadline and reject bare-LF framing ambiguity.
+    let hdr_deadline = std::time::Instant::now() + Duration::from_secs(15);
     let mut buf = Vec::with_capacity(2048);
     let mut byte_buf = [0u8; 1024];
     let (hdr_end, sep_len) = loop {
         if !running.load(Ordering::Relaxed) {
             return Ok(200);
+        }
+        if std::time::Instant::now() >= hdr_deadline {
+            anyhow::bail!("stream HTTP response headers timed out");
         }
         match reader.read(&mut byte_buf) {
             Ok(0) => anyhow::bail!("stream closed before HTTP headers"),
@@ -938,11 +1000,9 @@ fn consume_sse_http_stream<R: Read>(
                     anyhow::bail!("stream HTTP response headers exceeded 16 KiB");
                 }
                 buf.extend_from_slice(&byte_buf[..n]);
+                // R35-T3-04: Require strict RFC 9112 CRLFCRLF header termination (no bare \n\n).
                 if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                     break (pos, 4usize);
-                }
-                if let Some(pos) = buf.windows(2).position(|w| w == b"\n\n") {
-                    break (pos, 2usize);
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
@@ -950,8 +1010,12 @@ fn consume_sse_http_stream<R: Read>(
         }
     };
 
+    // R39-T3-02: Reject bare CR or LF inside SSE HTTP response headers per RFC 9112.
+    if has_bare_cr_or_lf(&buf[..hdr_end]) {
+        anyhow::bail!("malformed stream HTTP response headers (bare CR/LF rejected)");
+    }
     let hdr_str = std::str::from_utf8(&buf[..hdr_end])?;
-    let mut lines = hdr_str.lines();
+    let mut lines = hdr_str.split("\r\n");
     let status_line = lines
         .next()
         .ok_or_else(|| anyhow::anyhow!("missing stream HTTP status line"))?;
@@ -961,14 +1025,48 @@ fn consume_sse_http_stream<R: Read>(
         .ok_or_else(|| anyhow::anyhow!("missing stream HTTP status code"))?
         .parse()?;
     let mut is_chunked = false;
+    let mut has_content_length = false;
     for l in lines {
         if let Some((k, v)) = l.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("transfer-encoding")
-                && v.to_ascii_lowercase().contains("chunked")
-            {
-                is_chunked = true;
+            let kl = k.trim();
+            if kl.eq_ignore_ascii_case("transfer-encoding") {
+                // R35-T3-04: Token-level Transfer-Encoding validation (RFC 9112).
+                let codings: Vec<&str> = v
+                    .split(',')
+                    .map(|t| t.trim())
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                if codings.is_empty() {
+                    anyhow::bail!("empty Transfer-Encoding header in SSE response");
+                }
+                let chunked_count = codings
+                    .iter()
+                    .filter(|c| c.eq_ignore_ascii_case("chunked"))
+                    .count();
+                if chunked_count > 1 || (is_chunked && chunked_count > 0) {
+                    anyhow::bail!("duplicate chunked Transfer-Encoding in SSE response");
+                }
+                if is_chunked {
+                    anyhow::bail!("post-chunked Transfer-Encoding in SSE response");
+                }
+                if chunked_count == 1 {
+                    if !codings
+                        .last()
+                        .is_some_and(|c| c.eq_ignore_ascii_case("chunked"))
+                    {
+                        anyhow::bail!("non-final chunked Transfer-Encoding in SSE response");
+                    }
+                    is_chunked = true;
+                }
+            } else if kl.eq_ignore_ascii_case("content-length") {
+                has_content_length = true;
             }
         }
+    }
+    if is_chunked && has_content_length {
+        anyhow::bail!(
+            "ambiguous SSE response with both Transfer-Encoding: chunked and Content-Length"
+        );
     }
     if status != 200 {
         return Ok(status);
@@ -982,22 +1080,53 @@ fn consume_sse_http_stream<R: Read>(
     let mut has_data = false;
     let mut chunk_rem: usize = 0;
     let mut need_chunk_eol = false;
+    let mut need_eof_trailer = false;
     let mut eof_chunk = false;
 
     while running.load(Ordering::Relaxed) {
         if is_chunked {
             // Decode as much chunked payload from raw_rem into sse_buf as possible.
             loop {
-                if need_chunk_eol {
+                if need_eof_trailer {
+                    // R39-T3-02: Validate terminating CRLF or strict CRLF trailer block after 0-chunk.
                     if raw_rem.starts_with(b"\r\n") {
                         raw_rem.drain(..2);
-                        need_chunk_eol = false;
-                    } else if raw_rem.starts_with(b"\n") {
-                        raw_rem.drain(..1);
-                        need_chunk_eol = false;
-                    } else {
+                        eof_chunk = true;
+                        need_eof_trailer = false;
                         break;
                     }
+                    if let Some(end) = raw_rem.windows(4).position(|w| w == b"\r\n\r\n") {
+                        if raw_rem[..end].contains(&0) || has_bare_cr_or_lf(&raw_rem[..end]) {
+                            anyhow::bail!("malformed SSE chunked trailer block");
+                        }
+                        raw_rem.drain(..end + 4);
+                        eof_chunk = true;
+                        need_eof_trailer = false;
+                        break;
+                    }
+                    // R40-T3-01: Only trim the trailing byte when it is a split `\r`
+                    // awaiting `\n`; slicing off the `\n` of a complete `\r\n` falsely
+                    // left a bare `\r` and rejected valid split trailer reads.
+                    let check_slice = if raw_rem.last() == Some(&b'\r') {
+                        &raw_rem[..raw_rem.len() - 1]
+                    } else {
+                        &raw_rem[..]
+                    };
+                    if raw_rem.contains(&0) || has_bare_cr_or_lf(check_slice) {
+                        anyhow::bail!("malformed SSE chunked terminator");
+                    }
+                    break;
+                }
+                if need_chunk_eol {
+                    // R35-T3-04: Strict CRLF after chunk payload (no bare \n).
+                    if raw_rem.len() < 2 {
+                        break;
+                    }
+                    if !raw_rem.starts_with(b"\r\n") {
+                        anyhow::bail!("malformed SSE chunk terminator (expected CRLF)");
+                    }
+                    raw_rem.drain(..2);
+                    need_chunk_eol = false;
                 }
                 if chunk_rem > 0 {
                     let take = chunk_rem.min(raw_rem.len());
@@ -1012,27 +1141,28 @@ fn consume_sse_http_stream<R: Read>(
                     }
                     continue;
                 }
-                let eol = raw_rem
-                    .windows(2)
-                    .position(|w| w == b"\r\n")
-                    .map(|p| (p, 2usize))
-                    .or_else(|| {
-                        raw_rem
-                            .iter()
-                            .position(|&b| b == b'\n')
-                            .map(|p| (p, 1usize))
-                    });
-                let Some((line_end, elen)) = eol else {
+                // R35-T3-04: Strict CRLF chunk-size line delimiter and pure ASCII hex digits.
+                let Some(line_end) = raw_rem.windows(2).position(|w| w == b"\r\n") else {
+                    if raw_rem.contains(&b'\n') {
+                        anyhow::bail!("malformed SSE chunk size line (bare LF rejected)");
+                    }
                     break;
                 };
+                if raw_rem[..line_end].contains(&b'\r') || raw_rem[..line_end].contains(&b'\n') {
+                    anyhow::bail!("malformed SSE chunk size line (bare CR/LF rejected)");
+                }
+                let elen = 2usize;
                 let line_str = std::str::from_utf8(&raw_rem[..line_end])?;
                 let hex_part = line_str.split(';').next().unwrap_or("").trim();
+                if hex_part.is_empty() || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    anyhow::bail!("malformed chunk size {hex_part:?}");
+                }
                 let sz = usize::from_str_radix(hex_part, 16)
                     .map_err(|_| anyhow::anyhow!("malformed chunk size {hex_part:?}"))?;
                 raw_rem.drain(..line_end + elen);
                 if sz == 0 {
-                    eof_chunk = true;
-                    break;
+                    need_eof_trailer = true;
+                    continue;
                 }
                 chunk_rem = sz;
             }
@@ -1076,16 +1206,43 @@ fn consume_sse_http_stream<R: Read>(
         }
 
         match reader.read(&mut byte_buf) {
-            Ok(0) => break,
+            Ok(0) => {
+                if need_eof_trailer {
+                    anyhow::bail!("truncated SSE chunked terminator");
+                }
+                break;
+            }
             Ok(n) => raw_rem.extend_from_slice(&byte_buf[..n]),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && e.to_string() == "TLS closed" => {
-                break
+                if need_eof_trailer {
+                    anyhow::bail!("truncated SSE chunked terminator");
+                }
+                break;
             }
             Err(e) => return Err(e.into()),
         }
     }
     Ok(200)
+}
+
+/// R39-T3-02 / R39-T3-03: Reject bare `\r` or `\n` (not part of a `\r\n` pair)
+/// inside HTTP header blocks or chunked trailer blocks per RFC 9112.
+fn has_bare_cr_or_lf(bytes: &[u8]) -> bool {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' => {
+                if bytes.get(i + 1) != Some(&b'\n') {
+                    return true;
+                }
+                i += 2;
+            }
+            b'\n' => return true,
+            _ => i += 1,
+        }
+    }
+    false
 }
 
 fn read_http_limited<R: Read>(
@@ -1131,14 +1288,18 @@ fn read_http_limited<R: Read>(
 }
 
 fn parse_http_response(raw: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
+    // R22-T3-04: Require strict RFC 9112 CRLFCRLF header termination (no bare LF/LF).
     let (hdr_end, sep_len) = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .map(|p| (p, 4))
-        .or_else(|| raw.windows(2).position(|w| w == b"\n\n").map(|p| (p, 2)))
-        .ok_or_else(|| anyhow::anyhow!("malformed HTTP response header"))?;
+        .ok_or_else(|| anyhow::anyhow!("malformed HTTP response header (missing CRLFCRLF)"))?;
+    // R39-T3-03: Reject bare CR or LF inside HTTP response headers per RFC 9112.
+    if has_bare_cr_or_lf(&raw[..hdr_end]) {
+        anyhow::bail!("malformed HTTP response header (bare CR/LF rejected)");
+    }
     let header_str = std::str::from_utf8(&raw[..hdr_end])?;
-    let mut lines = header_str.lines();
+    let mut lines = header_str.split("\r\n");
     let status_line = lines
         .next()
         .ok_or_else(|| anyhow::anyhow!("missing HTTP status line"))?;
@@ -1156,13 +1317,43 @@ fn parse_http_response(raw: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
     for l in lines {
         if let Some((k, v)) = l.split_once(':') {
             let kl = k.trim();
-            if kl.eq_ignore_ascii_case("transfer-encoding")
-                && v.to_ascii_lowercase().contains("chunked")
-            {
-                is_chunked = true;
+            if kl.eq_ignore_ascii_case("transfer-encoding") {
+                // R35-T3-03: Mirror bridge.rs strict RFC 9112 TE framing (reject empty TE,
+                // duplicate `chunked`, or codings after `chunked`).
+                let codings: Vec<&str> = v
+                    .split(',')
+                    .map(|t| t.trim())
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                if codings.is_empty() {
+                    anyhow::bail!("empty Transfer-Encoding header rejected");
+                }
+                let chunked_count = codings
+                    .iter()
+                    .filter(|c| c.eq_ignore_ascii_case("chunked"))
+                    .count();
+                if chunked_count > 1 || (is_chunked && chunked_count > 0) {
+                    anyhow::bail!("duplicate chunked Transfer-Encoding rejected");
+                }
+                if is_chunked {
+                    anyhow::bail!("Transfer-Encoding coding after chunked rejected");
+                }
+                if chunked_count == 1 {
+                    if !codings
+                        .last()
+                        .is_some_and(|c| c.eq_ignore_ascii_case("chunked"))
+                    {
+                        anyhow::bail!("non-final chunked Transfer-Encoding rejected");
+                    }
+                    is_chunked = true;
+                }
             } else if kl.eq_ignore_ascii_case("content-length") {
-                let parsed = v
-                    .trim()
+                let cl_str = v.trim();
+                // R22-T3-04: Reject '+'-prefixed or non-ASCII-digit Content-Length values.
+                if cl_str.is_empty() || !cl_str.bytes().all(|b| b.is_ascii_digit()) {
+                    anyhow::bail!("invalid Content-Length header");
+                }
+                let parsed = cl_str
                     .parse::<usize>()
                     .map_err(|_| anyhow::anyhow!("invalid Content-Length header"))?;
                 if let Some(prev) = content_length {
@@ -1198,30 +1389,39 @@ fn parse_http_response(raw: &[u8]) -> anyhow::Result<(u16, Vec<u8>)> {
 }
 
 fn decode_chunked_bytes(raw: &[u8]) -> Option<Vec<u8>> {
+    // R35-T3-03: Strict RFC 9112 chunked decoder (CRLF-only delimiters, pure ASCII hex,
+    // and mandatory trailing CRLF / trailer termination after the 0-chunk).
     let mut out = Vec::new();
     let mut rem = raw;
     loop {
-        let crlf = rem.windows(2).position(|w| w == b"\r\n");
-        let lf = rem.iter().position(|&b| b == b'\n');
-        let (line_end, eol_len) = match (crlf, lf) {
-            (Some(c), Some(l)) if c < l => (c, 2),
-            (_, Some(l)) => (l, 1),
-            _ => return None,
-        };
+        let line_end = rem.windows(2).position(|w| w == b"\r\n")?;
+        if rem[..line_end].contains(&b'\r') || rem[..line_end].contains(&b'\n') {
+            return None;
+        }
         let size_line = std::str::from_utf8(&rem[..line_end]).ok()?.trim();
         let hex_part = size_line.split(';').next()?.trim();
+        if hex_part.is_empty() || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         let size = usize::from_str_radix(hex_part, 16).ok()?;
-        rem = &rem[line_end + eol_len..];
+        rem = &rem[line_end + 2..];
         if size == 0 {
-            return Some(out);
+            // Consume optional trailer headers ending in CRLFCRLF or empty trailer CRLF.
+            if rem.starts_with(b"\r\n") {
+                return Some(out);
+            }
+            if let Some(end) = rem.windows(4).position(|w| w == b"\r\n\r\n") {
+                if !rem[..end].contains(&0) && !has_bare_cr_or_lf(&rem[..end]) {
+                    return Some(out);
+                }
+            }
+            return None;
         }
         if rem.len() < size {
             return None;
         }
         out.extend_from_slice(&rem[..size]);
-        rem = rem[size..]
-            .strip_prefix(b"\r\n")
-            .or_else(|| rem[size..].strip_prefix(b"\n"))?;
+        rem = rem[size..].strip_prefix(b"\r\n")?;
     }
 }
 
@@ -1605,10 +1805,30 @@ impl DurableCommandInbox {
 
     fn commit_candidate(
         &mut self,
-        candidate: CommandInboxDisk,
+        mut candidate: CommandInboxDisk,
     ) -> Result<(), crate::blind_spots::SpoolError> {
-        let bytes = serde_json::to_vec(&candidate)
+        // R19-T3-05: Enforce the same byte cap that `open_strict` uses so we
+        // can never persist an inbox file that fails closed on restart.
+        const COMMAND_INBOX_MAX_BYTES: usize = crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES;
+        let mut bytes = serde_json::to_vec(&candidate)
             .map_err(|e| crate::blind_spots::SpoolError::Serialization(e.to_string()))?;
+        while bytes.len() > COMMAND_INBOX_MAX_BYTES {
+            if let Some(pos) = candidate.entries.iter().position(|e| {
+                matches!(
+                    e.status,
+                    CommandInboxStatus::Succeeded | CommandInboxStatus::Failed
+                )
+            }) {
+                candidate.entries.remove(pos);
+                bytes = serde_json::to_vec(&candidate)
+                    .map_err(|e| crate::blind_spots::SpoolError::Serialization(e.to_string()))?;
+            } else {
+                return Err(crate::blind_spots::SpoolError::Serialization(format!(
+                    "command inbox serialized size ({} bytes) exceeds cap ({COMMAND_INBOX_MAX_BYTES})",
+                    bytes.len()
+                )));
+            }
+        }
         if self
             .path
             .parent()
@@ -1863,30 +2083,62 @@ pub fn apply_signed_fleet_security_update(
             tenant_id: tenant_id.unwrap_or("").to_string(),
             scope_id: scope_id.map(|s| s.to_string()),
             enrolled_at_unix: now_unix,
-            active_key_id: first_rot
-                .map(|r| r.old_key_id.clone())
-                .unwrap_or_else(|| "initial".to_string()),
+            // R7-H-01: Start with sentinel `"initial"` until `first_rot` is
+            // cryptographically verified against `active_authority_key()`.
+            active_key_id: "initial".to_string(),
             active_pub_hex: verify_keys[0].clone(),
             ..Default::default()
         },
     };
 
-    // W8-M27: On TOFU-enrolled nodes still carrying the sentinel `"initial"` key ID,
-    // if a verified rotation chain is co-delivered, bind `active_key_id` to
-    // `first_rot.old_key_id` BEFORE evaluating revocations. That separates per-key
-    // revocation checks from bootstrap-chain continuity so revoking an unrelated or
-    // superseded key does not invalidate the active authority key.
+    // W8-M27 / R7-H-01: On TOFU-enrolled nodes still carrying the sentinel `"initial"`
+    // key ID, if a verified rotation chain is co-delivered, bind `active_key_id` to
+    // `first_rot.old_key_id` ONLY after verifying its signature strictly against
+    // `active_authority_key()` (and rejecting any already-revoked `old_key_id`).
+    let expected_tenant: Option<String> = tenant_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            let ct = cand.tenant_id.trim();
+            (!ct.is_empty()).then(|| ct.to_string())
+        });
+
     if cand.active_key_id == "initial" {
         if let Some(first) = first_rot {
-            if !cand.revoked_key_ids.contains(&first.old_key_id) {
-                let auth_key = cand.active_authority_key();
-                let rot_msg = first.canonical_sign_payload();
-                if auth_key.as_deref().is_some_and(|pk| {
-                    verify_ed25519_hex(pk, rot_msg.as_bytes(), &first.signature_hex)
-                }) {
-                    cand.active_key_id = first.old_key_id.clone();
-                }
+            if cand.revoked_key_ids.contains(&first.old_key_id) {
+                return Err("rotation_rejected:old_key_id_already_revoked".to_string());
             }
+            let auth_key = cand.active_authority_key();
+            let rot_msg = first.canonical_sign_payload();
+            if !auth_key
+                .as_deref()
+                .is_some_and(|pk| verify_ed25519_hex(pk, rot_msg.as_bytes(), &first.signature_hex))
+            {
+                return Err("rotation_rejected:unverified_bootstrap_old_key_id".to_string());
+            }
+            // R36-T3-04: Validate fields and enforce tenant scope BEFORE adopting
+            // `first.old_key_id` during TOFU sentinel `"initial"` bootstrap.
+            first.validate_fields(now_unix).map_err(str::to_string)?;
+            let got_t = first
+                .tenant_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match (expected_tenant.as_deref(), got_t) {
+                (Some(want_t), Some(g)) if g == want_t => {}
+                (Some(_), Some(_)) => {
+                    return Err("rotation_rejected:tenant_id_mismatch".to_string());
+                }
+                (Some(_), None) => {
+                    return Err("rotation_rejected:tenant_id_missing".to_string());
+                }
+                (None, Some(_)) => {
+                    return Err("rotation_rejected:tenant_id_mismatch".to_string());
+                }
+                (None, None) => {}
+            }
+            cand.active_key_id = first.old_key_id.clone();
         }
     }
 
@@ -1899,6 +2151,20 @@ pub fn apply_signed_fleet_security_update(
 
     if let Some(ref rev) = update.revocation {
         rev.validate_fields(now_unix).map_err(str::to_string)?;
+        // R22-T3-01 / R32-T3-03: Reject missing or cross-tenant revocation envelopes
+        // whenever this node is tenant-scoped.
+        if let Some(want_t) = expected_tenant.as_deref() {
+            match rev
+                .tenant_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(got_t) if got_t == want_t => {}
+                Some(_) => return Err("revocation_rejected:tenant_id_mismatch".to_string()),
+                None => return Err("revocation_rejected:tenant_id_missing".to_string()),
+            }
+        }
         let msg = rev.canonical_sign_payload();
         // WARDEN-V6-02: Revocation envelopes MUST be signed by the active authority key,
         // never by a retiring grace-window `previous_pub_hex`.
@@ -1946,22 +2212,25 @@ pub fn apply_signed_fleet_security_update(
             return Ok(changed);
         }
 
-        // FINDING-001: If a prior node-only update persisted the sentinel
+        // FINDING-001 / R12-M-15: If a prior node-only update persisted the sentinel
         // `"initial"` key ID before the first rotation arrived, adopt
-        // `chain[0].old_key_id` only if it is not already revoked and `chain[0]`
-        // verifies under the currently trusted key set.
+        // `chain[0].old_key_id` ONLY if it is not already revoked and `chain[0]`
+        // verifies strictly under `active_authority_key()` (never arbitrary
+        // `trusted_public_keys`).
         if cand.active_key_id == "initial" && !chain.is_empty() {
             let first = chain[0];
             if cand.revoked_key_ids.contains(&first.old_key_id) {
                 return Err("rotation_rejected:old_key_id_already_revoked".to_string());
             }
-            let step_keys = cand.trusted_public_keys(now_unix);
+            let auth_key = cand.active_authority_key();
             let msg = first.canonical_sign_payload();
-            if step_keys
-                .iter()
-                .any(|pk| verify_ed25519_hex(pk, msg.as_bytes(), &first.signature_hex))
+            if auth_key
+                .as_deref()
+                .is_some_and(|pk| verify_ed25519_hex(pk, msg.as_bytes(), &first.signature_hex))
             {
                 cand.active_key_id = first.old_key_id.clone();
+            } else {
+                return Err("rotation_rejected:initial_adoption_requires_authority_key".to_string());
             }
         }
 
@@ -1971,6 +2240,20 @@ pub fn apply_signed_fleet_security_update(
         {
             for rot in &chain[start_idx..] {
                 rot.validate_fields(now_unix).map_err(str::to_string)?;
+                // R22-T3-01 / R32-T3-03: Reject missing or cross-tenant rotation envelopes
+                // whenever this node is tenant-scoped.
+                if let Some(want_t) = expected_tenant.as_deref() {
+                    match rot
+                        .tenant_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        Some(got_t) if got_t == want_t => {}
+                        Some(_) => return Err("rotation_rejected:tenant_id_mismatch".to_string()),
+                        None => return Err("rotation_rejected:tenant_id_missing".to_string()),
+                    }
+                }
                 // SEC-02 / WARDEN-V6-02: Verify each rotation strictly against the
                 // post-revocation ACTIVE authority key of `cand`, never a retiring
                 // grace-window `previous_pub_hex` or a just-revoked key.
@@ -2097,6 +2380,10 @@ pub(crate) fn archive_poison_digest(
 pub struct PendingAntiRollbackCommits {
     pub bundle: Option<(String, i64, String)>,
     pub shun: Option<(String, u64, String)>,
+    /// R44-T3-01: Receipts deferred on transient verified-cache write failures,
+    /// retried on subsequent poller ticks so polling never permanently deadlocks.
+    pub bundle_cache_rcpt: Option<ApplyReceipt>,
+    pub shun_cache_rcpt: Option<ApplyReceipt>,
 }
 
 /// W8-M30: Retry any deferred anti-rollback commits from prior transient I/O errors.
@@ -2322,9 +2609,21 @@ pub fn process_apply_receipt(
                             *pending_bundle_raw = None;
                         }
                         Err(e) => {
-                            log::error!(
-                                "cloud_control: failed to persist active signed bundle cache v{version} ({e}); deferring anti-rollback commit"
-                            );
+                            let msg = e.to_string();
+                            if msg.contains("exceeds maximum") {
+                                log::error!(
+                                    "cloud_control: permanent bundle cache size-cap error v{version} ({msg}); clearing pending bundle apply without advancing anti-rollback"
+                                );
+                                *pending_bundle_raw = None;
+                                pending_apply.pending_bundle_version = None;
+                                let _ =
+                                    persist_pending_apply_state(pending_apply_path, pending_apply);
+                            } else {
+                                log::error!(
+                                    "cloud_control: failed to persist active signed bundle cache v{version} ({msg}); queueing deferred cache+anti-rollback retry"
+                                );
+                                deferred_ar_commits.bundle_cache_rcpt = Some(rcpt);
+                            }
                             return;
                         }
                     }
@@ -2359,9 +2658,21 @@ pub fn process_apply_receipt(
                             *pending_shun_raw = None;
                         }
                         Err(e) => {
-                            log::error!(
-                                "cloud_control: failed to persist active signed shun cache v{version} ({e}); deferring anti-rollback commit"
-                            );
+                            let msg = e.to_string();
+                            if msg.contains("exceeds maximum") {
+                                log::error!(
+                                    "cloud_control: permanent shun cache size-cap error v{version} ({msg}); clearing pending shun apply without advancing anti-rollback"
+                                );
+                                *pending_shun_raw = None;
+                                pending_apply.pending_shun_version = None;
+                                let _ =
+                                    persist_pending_apply_state(pending_apply_path, pending_apply);
+                            } else {
+                                log::error!(
+                                    "cloud_control: failed to persist active signed shun cache v{version} ({msg}); queueing deferred cache+anti-rollback retry"
+                                );
+                                deferred_ar_commits.shun_cache_rcpt = Some(rcpt);
+                            }
                             return;
                         }
                     }
@@ -2476,9 +2787,14 @@ pub fn write_state_degraded_lock(state_dir: &Path, reason: &str) -> io::Result<P
     Ok(lock_path)
 }
 
-/// W8-M26: Returns true if `state_degraded.lock` is present in `state_dir`.
+/// W8-M26 + R20-T2-01: Returns true if `state_degraded.lock` is present OR
+/// cannot be stated (fail-closed on EACCES/ELOOP/symlink/I/O errors; only
+/// genuine `NotFound` unlocks).
 pub fn is_state_degraded_locked(state_dir: &Path) -> bool {
-    state_dir.join(STATE_DEGRADED_LOCK_FILE).exists()
+    !matches!(
+        std::fs::symlink_metadata(state_dir.join(STATE_DEGRADED_LOCK_FILE)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2809,6 +3125,42 @@ fn run_poller(
     }
 
     while running.load(Ordering::Relaxed) {
+        // R44-T3-01: Retry any deferred bundle/shun cache-write receipts before
+        // anti-rollback retries and polling so transient disk errors never wedge updates.
+        if let Some(rcpt) = deferred_ar_commits.bundle_cache_rcpt.take() {
+            process_apply_receipt(
+                rcpt,
+                &state_dir,
+                &mut pending_bundle_raw,
+                &mut pending_shun_raw,
+                &mut last_etag,
+                &mut last_bundle_version,
+                &mut last_shun_etag,
+                &mut last_shun_version,
+                &mut anti_rollback,
+                &anti_rollback_path,
+                &mut pending_apply,
+                &pending_apply_path,
+                &mut deferred_ar_commits,
+            );
+        }
+        if let Some(rcpt) = deferred_ar_commits.shun_cache_rcpt.take() {
+            process_apply_receipt(
+                rcpt,
+                &state_dir,
+                &mut pending_bundle_raw,
+                &mut pending_shun_raw,
+                &mut last_etag,
+                &mut last_bundle_version,
+                &mut last_shun_etag,
+                &mut last_shun_version,
+                &mut anti_rollback,
+                &anti_rollback_path,
+                &mut pending_apply,
+                &pending_apply_path,
+                &mut deferred_ar_commits,
+            );
+        }
         // W8-M30 / W8-M31: Retry any deferred durable commits before polling or crash-recovery dispatch.
         retry_pending_anti_rollback_commits(
             &mut deferred_ar_commits,
@@ -3164,21 +3516,29 @@ fn run_poller(
                                 cfg.require_sig_v2,
                             ) {
                                 Ok(cmds) => {
+                                    // R25-T3-04: Batch replay-ledger persistence once per poll
+                                    // batch (after recording all accepted commands in the durable
+                                    // inbox and before dispatching any of them), preserving P0 #6 /
+                                    // Finding #4 crash-safety while eliminating O(N^2) disk rewrites.
+                                    prune_expired_replay_entries(
+                                        &mut seen_cmd_queue,
+                                        &mut seen_cmd_set,
+                                        now_unix,
+                                    );
+                                    let mut cand_q = seen_cmd_queue.clone();
+                                    let mut batch_seen = std::collections::HashSet::new();
+                                    let mut accepted = Vec::new();
                                     for cmd in cmds {
-                                        if seen_cmd_set.contains(&cmd.id) {
+                                        if seen_cmd_set.contains(&cmd.id)
+                                            || !batch_seen.insert(cmd.id.clone())
+                                        {
                                             log::debug!(
                                                 "cloud_control: skipping replayed command_id {}",
                                                 cmd.id
                                             );
                                             continue;
                                         }
-                                        // P0 #7: Prune ONLY expired replay entries (never evict unexpired IDs).
-                                        prune_expired_replay_entries(
-                                            &mut seen_cmd_queue,
-                                            &mut seen_cmd_set,
-                                            now_unix,
-                                        );
-                                        if seen_cmd_queue.len() >= MAX_SEEN_COMMANDS {
+                                        if cand_q.len() >= MAX_SEEN_COMMANDS {
                                             log::error!(
                                                 "cloud_control: replay ledger at capacity ({MAX_SEEN_COMMANDS}) with all entries unexpired; refusing command {} fail-closed (P0 #7)",
                                                 cmd.id
@@ -3196,30 +3556,40 @@ fn run_poller(
                                             );
                                             break;
                                         }
-                                        // P0 #6: Persist replay ledger durably BEFORE sending command for execution.
-                                        let mut cand_q = seen_cmd_queue.clone();
                                         cand_q.push_back((cmd.id.clone(), cmd.expires_at_unix));
+                                        accepted.push(cmd);
+                                    }
+                                    if !accepted.is_empty() {
+                                        // P0 #6: Persist replay ledger durably ONCE for the entire
+                                        // accepted batch BEFORE sending any command for execution.
                                         if let Err(e) = persist_replay_ledger_strict(
                                             &effective_replay_path,
                                             &cand_q,
                                         ) {
                                             log::error!(
-                                                "cloud_control: CRITICAL failed to persist replay ledger BEFORE executing command {}: {e}; rolling back DurableCommandInbox fail-closed",
-                                                cmd.id
+                                                "cloud_control: CRITICAL failed to persist replay ledger BEFORE executing {} command(s): {e}; rolling back DurableCommandInbox fail-closed",
+                                                accepted.len()
                                             );
-                                            if let Err(rb_err) =
-                                                command_inbox.rollback_received(&cmd.id)
-                                            {
-                                                log::error!(
-                                                    "cloud_control: failed to roll back command {} from DurableCommandInbox: {rb_err}",
-                                                    cmd.id
-                                                );
+                                            for cmd in &accepted {
+                                                if let Err(rb_err) =
+                                                    command_inbox.rollback_received(&cmd.id)
+                                                {
+                                                    log::error!(
+                                                        "cloud_control: failed to roll back command {} from DurableCommandInbox: {rb_err}",
+                                                        cmd.id
+                                                    );
+                                                }
                                             }
-                                            break;
+                                            accepted.clear();
+                                        } else {
+                                            for cmd in &accepted {
+                                                seen_cmd_set.insert(cmd.id.clone());
+                                            }
+                                            seen_cmd_queue = cand_q;
                                         }
+                                    }
+                                    for cmd in accepted {
                                         let cmd_id = cmd.id.clone();
-                                        seen_cmd_set.insert(cmd_id.clone());
-                                        seen_cmd_queue = cand_q;
                                         match updates_tx.try_send(ControlPlaneUpdate::Command(cmd))
                                         {
                                             Ok(()) => {
@@ -3877,6 +4247,35 @@ fn prune_expired_replay_entries(
     *queue = kept;
 }
 
+/// R20-T2-02: Validate IP or CIDR remote command arguments fail-closed.
+fn is_valid_ip_or_cidr_arg(s: &str) -> bool {
+    if s.is_empty() || s.len() > 64 || s.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return false;
+    }
+    if let Some((ip_part, pfx_part)) = s.split_once('/') {
+        let Ok(ip) = ip_part.parse::<std::net::IpAddr>() else {
+            return false;
+        };
+        let Ok(pfx) = pfx_part.parse::<u8>() else {
+            return false;
+        };
+        match ip {
+            std::net::IpAddr::V4(_) => pfx <= 32,
+            std::net::IpAddr::V6(_) => pfx <= 128,
+        }
+    } else {
+        s.parse::<std::net::IpAddr>().is_ok()
+    }
+}
+
+/// R20-T2-02: Reject traversal segments, control bytes, and oversized cgroup paths.
+fn is_safe_cgroup_arg(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 512
+        && !s.bytes().any(|b| b < 0x20 || b == 0x7f)
+        && !s.split('/').any(|seg| seg == "..")
+}
+
 /// Strict fail-closed replay ledger loader (P0 #5, P0 #7).
 #[allow(clippy::type_complexity)]
 fn load_replay_ledger_strict(
@@ -3892,6 +4291,11 @@ fn load_replay_ledger_strict(
         Ok(bytes) => {
             let raw = std::str::from_utf8(&bytes)
                 .map_err(|_| crate::blind_spots::StateLoadError::InvalidUtf8)?;
+            // R18-T2-05: Hoist `now_unix` once outside the line loop.
+            let now_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
             for (lineno, line) in raw.lines().enumerate() {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
@@ -3922,8 +4326,20 @@ fn load_replay_ledger_strict(
                     continue;
                 }
                 if q.len() >= cap {
-                    if let Some((old, _)) = q.pop_front() {
-                        set.remove(&old);
+                    q.retain(|(cid, ts): &(String, i64)| {
+                        // R17-T2-01: Match `prune_expired_replay_entries` by retaining
+                        // entries within `MAX_CLOCK_SKEW_SECS` across restarts.
+                        let keep = *ts <= 0 || ts.saturating_add(MAX_CLOCK_SKEW_SECS) >= now_unix;
+                        if !keep {
+                            set.remove(cid);
+                        }
+                        keep
+                    });
+                    if q.len() >= cap {
+                        return Err(crate::blind_spots::StateLoadError::CorruptedFormat(format!(
+                            "replay ledger at capacity ({cap}) with all entries unexpired at line {}; failing closed",
+                            lineno + 1
+                        )));
                     }
                 }
                 set.insert(id.to_string());
@@ -4332,9 +4748,9 @@ fn verify_and_parse_commands_with_keys(
                     if cmd_tenant != want_tenant {
                         log::error!(
                             "cloud_control: REJECTED command {} (tenant_id mismatch: got '{}', expected '{}'; MH-02)",
-                            cmd.id,
-                            cmd_tenant,
-                            want_tenant
+                            crate::safe_log::sanitize_log_field(&cmd.id, 128),
+                            crate::safe_log::sanitize_log_field(cmd_tenant, 128),
+                            crate::safe_log::sanitize_log_field(want_tenant, 128)
                         );
                         continue;
                     }
@@ -4353,15 +4769,26 @@ fn verify_and_parse_commands_with_keys(
                     ],
                 )
             }
-            None | Some("v1") | Some("") if !require_sig_v2 => format!(
-                "{}|{}|{}|{}|{}",
-                cmd.id,
-                cmd.node_id,
-                cmd.action,
-                cmd.payload_sha256.to_ascii_lowercase(),
-                exp_unix
-            )
-            .into_bytes(),
+            None | Some("v1") | Some("") if !require_sig_v2 => {
+                // L4-02: The legacy pipe-delimited preimage must never allow a
+                // wire-supplied node_id/action to inject an extra `|` field.
+                if cmd.node_id.contains('|') || cmd.action.contains('|') {
+                    log::error!(
+                        "cloud_control: REJECTED command {} (legacy v1 node_id/action contains forbidden '|' delimiter)",
+                        crate::safe_log::sanitize_log_field(&cmd.id, 128)
+                    );
+                    continue;
+                }
+                format!(
+                    "{}|{}|{}|{}|{}",
+                    cmd.id,
+                    cmd.node_id,
+                    cmd.action,
+                    cmd.payload_sha256.to_ascii_lowercase(),
+                    exp_unix
+                )
+                .into_bytes()
+            }
             None | Some("v1") | Some("") => {
                 log::error!(
                     "cloud_control: REJECTED command {} (legacy sig_version {:?} refused; v2 required by MH-02)",
@@ -4407,7 +4834,7 @@ fn verify_and_parse_commands_with_keys(
                     .and_then(|v| v.as_u64())
                     .unwrap_or(900)
                     .clamp(60, 86_400);
-                if ip.is_empty() {
+                if !is_valid_ip_or_cidr_arg(&ip) {
                     continue;
                 }
                 RemoteAction::QuarantineIp { ip, ttl_secs }
@@ -4420,7 +4847,7 @@ fn verify_and_parse_commands_with_keys(
                     .unwrap_or("")
                     .trim()
                     .to_string();
-                if ip.is_empty() {
+                if !is_valid_ip_or_cidr_arg(&ip) {
                     continue;
                 }
                 RemoteAction::UnquarantineIp { ip }
@@ -4454,7 +4881,7 @@ fn verify_and_parse_commands_with_keys(
                     .map(|arr| {
                         arr.iter()
                             .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
-                            .filter(|s| !s.is_empty())
+                            .filter(|s| is_valid_ip_or_cidr_arg(s))
                             .take(16)
                             .collect()
                     })
@@ -4474,6 +4901,10 @@ fn verify_and_parse_commands_with_keys(
                     .unwrap_or("operator_lifted")
                     .trim()
                     .to_string();
+                // R36-T3-07: Align lift_containment.reason bounds with contain_host.
+                if reason.is_empty() || reason.len() > 256 || reason.as_bytes().contains(&0) {
+                    continue;
+                }
                 RemoteAction::LiftContainment { reason }
             }
             "kill_process" => {
@@ -4486,7 +4917,16 @@ fn verify_and_parse_commands_with_keys(
                 if pid <= 1 {
                     continue;
                 }
-                let start_time = cmd.payload.get("start_time").and_then(|v| v.as_u64());
+                // R36-T3-07: Require anchored start_time on remote kill_process commands.
+                let Some(start_time) = cmd
+                    .payload
+                    .get("start_time")
+                    .and_then(|v| v.as_u64())
+                    .filter(|&st| st > 0)
+                else {
+                    continue;
+                };
+                let start_time = Some(start_time);
                 let signal = cmd
                     .payload
                     .get("signal")
@@ -4514,7 +4954,7 @@ fn verify_and_parse_commands_with_keys(
                     .unwrap_or("")
                     .trim()
                     .to_string();
-                if cgroup.is_empty() || cgroup.as_bytes().contains(&0) {
+                if !is_safe_cgroup_arg(&cgroup) {
                     continue;
                 }
                 RemoteAction::FreezeCgroup { cgroup }
@@ -4527,7 +4967,7 @@ fn verify_and_parse_commands_with_keys(
                     .unwrap_or("")
                     .trim()
                     .to_string();
-                if cgroup.is_empty() || cgroup.as_bytes().contains(&0) {
+                if !is_safe_cgroup_arg(&cgroup) {
                     continue;
                 }
                 RemoteAction::ThawCgroup { cgroup }
@@ -4542,8 +4982,9 @@ fn verify_and_parse_commands_with_keys(
                     .to_string();
                 if path.is_empty()
                     || !path.starts_with('/')
-                    || path.as_bytes().contains(&0)
-                    || path.len() > 4096
+                    || path.len() > 1024
+                    || path.bytes().any(|b| b < 0x20 || b == 0x7f)
+                    || path.split('/').any(|seg| seg == "..")
                 {
                     continue;
                 }
@@ -4608,21 +5049,27 @@ fn compute_shun_delta_digest_v2(
     version: u64,
     entries: &[WireShunEntry],
 ) -> String {
+    // R25-T3-01: Write length-prefixed preimage into a single flat buffer with
+    // zero per-entry Vec<u8> allocations, matching `build_len_prefixed_preimage`
+    // byte-for-byte.
+    let domain = "warden-shun-delta-v2";
+    let mut out = Vec::with_capacity(64 + delta_id.len() + tenant_id.len() + entries.len() * 64);
+    let mut push_field = |bytes: &[u8]| {
+        out.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+        out.extend_from_slice(bytes);
+    };
+    push_field(domain.as_bytes());
+    push_field(delta_id.as_bytes());
+    push_field(tenant_id.as_bytes());
     let ver_str = version.to_string();
-    let mut fields_owned: Vec<Vec<u8>> = Vec::with_capacity(3 + entries.len() * 3);
-    fields_owned.push(delta_id.as_bytes().to_vec());
-    fields_owned.push(tenant_id.as_bytes().to_vec());
-    fields_owned.push(ver_str.as_bytes().to_vec());
+    push_field(ver_str.as_bytes());
     for e in entries {
-        fields_owned.push(e.cidr.trim().as_bytes().to_vec());
-        fields_owned.push(e.ttl_secs.to_string().into_bytes());
-        fields_owned.push(e.reason.trim().as_bytes().to_vec());
+        let ttl_str = e.ttl_secs.to_string();
+        push_field(e.cidr.trim().as_bytes());
+        push_field(ttl_str.as_bytes());
+        push_field(e.reason.trim().as_bytes());
     }
-    let refs: Vec<&[u8]> = fields_owned.iter().map(Vec::as_slice).collect();
-    hex(&sha256(&build_len_prefixed_preimage(
-        "warden-shun-delta-v2",
-        &refs,
-    )))
+    hex(&sha256(&out))
 }
 
 fn compute_shun_delta_digest(tenant_id: &str, version: u64, entries: &[WireShunEntry]) -> String {
@@ -4765,11 +5212,13 @@ fn verify_and_parse_shun_delta_scoped_with_keys_inner(
             wire.id
         );
     }
+    let mut is_v1_shun = false;
     let expected_digest = match wire.sig_version.as_deref() {
         Some("v2") => {
             compute_shun_delta_digest_v2(&wire.id, &wire.tenant_id, wire.version, &wire.entries)
         }
         None | Some("v1") | Some("") if !require_sig_v2 => {
+            is_v1_shun = true;
             compute_shun_delta_digest(&wire.tenant_id, wire.version, &wire.entries)
         }
         None | Some("v1") | Some("") => {
@@ -4809,7 +5258,8 @@ fn verify_and_parse_shun_delta_scoped_with_keys_inner(
         out.push((parsed, ttl, e.reason));
     }
     Ok(VerifiedShunDelta {
-        id: wire.id,
+        // R37-T3-05: Legacy v1 digest omits `wire.id`; clear it so callers never trust an unauthenticated id.
+        id: if is_v1_shun { String::new() } else { wire.id },
         tenant_id: wire.tenant_id,
         version: wire.version,
         entries: out,
@@ -4823,6 +5273,12 @@ const CLOUD_ACTIVE_SHUN_FILE: &str = "cloud_active_shun.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct PersistedShunCache {
+    /// R25-T3-02: Store UTF-8 JSON envelopes as a compact JSON string instead of
+    /// a `Vec<u8>` integer array (~4x expansion). Retain `raw_envelope` fallback
+    /// for backward compatibility with legacy persisted caches or non-UTF-8 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    raw_envelope_utf8: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     raw_envelope: Vec<u8>,
     applied_at_unix: i64,
 }
@@ -4833,6 +5289,12 @@ pub fn persist_verified_bundle_cache(
     state_dir: &std::path::Path,
     raw_envelope: &[u8],
 ) -> anyhow::Result<()> {
+    if raw_envelope.len() > MAX_CONTROL_BODY_BYTES {
+        anyhow::bail!(
+            "cloud bundle cache envelope ({} bytes) exceeds MAX_CONTROL_BODY_BYTES ({MAX_CONTROL_BODY_BYTES})",
+            raw_envelope.len()
+        );
+    }
     let path = state_dir.join(CLOUD_ACTIVE_BUNDLE_FILE);
     crate::secure_fs::ensure_secure_parent_dir(&path, crate::secure_fs::TrustPolicy::spool())?;
     crate::blind_spots::atomic_write_0600_nofollow_strict(&path, raw_envelope)
@@ -4868,10 +5330,7 @@ fn hydrate_cached_bundle_with_policy(
     require_sig_v2: bool,
 ) -> anyhow::Result<Option<VerifiedBundle>> {
     let path = state_dir.join(CLOUD_ACTIVE_BUNDLE_FILE);
-    let raw = match crate::blind_spots::read_state_file_strict(
-        &path,
-        crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES,
-    ) {
+    let raw = match crate::blind_spots::read_state_file_strict(&path, MAX_CONTROL_BODY_BYTES) {
         Ok(b) => b,
         Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => return Ok(None),
         Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
@@ -4895,13 +5354,36 @@ pub fn persist_verified_shun_cache(
     raw_envelope: &[u8],
     applied_at_unix: i64,
 ) -> anyhow::Result<()> {
+    if raw_envelope.len() > MAX_CONTROL_BODY_BYTES {
+        anyhow::bail!(
+            "cloud shun cache envelope ({} bytes) exceeds MAX_CONTROL_BODY_BYTES ({MAX_CONTROL_BODY_BYTES})",
+            raw_envelope.len()
+        );
+    }
     let path = state_dir.join(CLOUD_ACTIVE_SHUN_FILE);
     crate::secure_fs::ensure_secure_parent_dir(&path, crate::secure_fs::TrustPolicy::spool())?;
-    let cache = PersistedShunCache {
-        raw_envelope: raw_envelope.to_vec(),
-        applied_at_unix,
+    let cache = match std::str::from_utf8(raw_envelope) {
+        Ok(s) => PersistedShunCache {
+            raw_envelope_utf8: Some(s.to_string()),
+            raw_envelope: Vec::new(),
+            applied_at_unix,
+        },
+        Err(_) => PersistedShunCache {
+            raw_envelope_utf8: None,
+            raw_envelope: raw_envelope.to_vec(),
+            applied_at_unix,
+        },
     };
     let bytes = serde_json::to_vec(&cache)?;
+    // R32-T3-02: Enforce the serialized cache size against the hydration read cap
+    // (21 MiB) so JSON escaping cannot produce an un-hydratable cache file.
+    let max_persisted = MAX_CONTROL_BODY_BYTES + 1024 * 1024;
+    if bytes.len() > max_persisted {
+        anyhow::bail!(
+            "serialized cloud shun cache ({} bytes) exceeds hydration cap ({max_persisted})",
+            bytes.len()
+        );
+    }
     crate::blind_spots::atomic_write_0600_nofollow_strict(&path, &bytes)
         .map_err(|e| anyhow::anyhow!("atomic write {}: {e}", path.display()))
 }
@@ -4936,20 +5418,24 @@ fn hydrate_cached_shun_delta_with_policy(
     let path = state_dir.join(CLOUD_ACTIVE_SHUN_FILE);
     let raw = match crate::blind_spots::read_state_file_strict(
         &path,
-        crate::blind_spots::DEFAULT_STATE_FILE_MAX_BYTES,
+        MAX_CONTROL_BODY_BYTES + 1024 * 1024,
     ) {
         Ok(b) => b,
         Err(crate::blind_spots::StateLoadError::NotFoundFirstRun) => return Ok(None),
         Err(e) => return Err(anyhow::anyhow!("reading {}: {e}", path.display())),
     };
     let cache: PersistedShunCache = serde_json::from_slice(&raw)?;
+    let envelope_bytes: &[u8] = match cache.raw_envelope_utf8.as_deref() {
+        Some(s) => s.as_bytes(),
+        None => &cache.raw_envelope,
+    };
     let mut delta = verify_and_parse_shun_delta_scoped_with_keys_inner(
         trusted_keys,
         expected_tenant_id,
         anti_rollback_version,
         true,
         require_sig_v2,
-        &cache.raw_envelope,
+        envelope_bytes,
     )?;
     let elapsed = now_unix.saturating_sub(cache.applied_at_unix).max(0) as u64;
     delta.entries.retain_mut(|(_cidr, ttl_secs, _reason)| {

@@ -1,0 +1,31 @@
+Linux w-rc14r-deb12 6.1.0-59-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.195-1 (2026-12-16) x86_64 GNU/Linux
+---
+PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
+NAME="Debian GNU/Linux"
+VERSION_ID="12"
+VERSION="12 (bookworm)"
+VERSION_CODENAME=bookworm
+ID=debian
+HOME_URL="https://www.debian.org/"
+SUPPORT_URL="https://www.debian.org/support"
+BUG_REPORT_URL="https://bugs.debian.org/"
+---
+BOOT_IMAGE=/boot/vmlinuz-6.1.0-59-amd64 root=UUID=ee183815-f316-4429-a0d5-2558416a1468 ro quiet console=tty1 console=ttyS0
+
+---
+lockdown,capability,landlock,yama,apparmor,tomoyo,bpf
+---
+ldd (Debian GLIBC 2.36-9+deb12u15) 2.36
+gcc (Debian 12.2.0-14+deb12u1) 12.2.0
+Python 3.11.2
+2
+               total        used        free      shared  buff/cache   available
+Mem:            1331         283         568          21         647        1047
+Swap:              0           0           0
+--- image ---
+image_fingerprint=34ee07cc954f
+image=Debian bookworm amd64 (20261229_05:24)
+vm=w-rc14r-deb12
+limits=2 vCPU, 1536 MiB RAM
+profile=rc11-qual
+note=lsm=bpf active by default (lockdown,capability,landlock,yama,apparmor,tomoyo,bpf); gcc, libc6-dev, util-linux and iproute2 installed in disposable guest

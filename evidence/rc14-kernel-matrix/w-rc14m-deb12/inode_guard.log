@@ -1,0 +1,29 @@
+base=/root/warden-guard-wJXfXe started=2026-12-29T11:22:08+00:00
+kernel=6.1.0-59-amd64 lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf
+CLASSIFICATION: EXECUTED AND PASSED | guard.environment | root, active bpf LSM, setpriv, no competing agent
+CLASSIFICATION: EXECUTED AND PASSED | guard.config_shadow | warden --check --strict accepted arm=false
+warden_pid=1410 tag=shadow
+CLASSIFICATION: EXECUTED AND PASSED | guard.shadow_armed_state | startup reports staged guarding with arm=false
+CLASSIFICATION: EXECUTED AND PASSED | guard.shadow_allows_read | an unauthorised root read is ALLOWED while shadowing
+CLASSIFICATION: EXECUTED AND PASSED | guard.shadow_record | the allowed access is recorded as a medium (would-deny) finding
+CLASSIFICATION: EXECUTED AND PASSED | guard.shadow_no_denial | shadow mode produced no HIGH denial record
+CLASSIFICATION: EXECUTED AND PASSED | guard.config_armed | warden --check --strict accepted arm=true
+warden_pid=1464 tag=armed
+CLASSIFICATION: EXECUTED AND PASSED | guard.armed_state | startup reports staged guarding with arm=true
+CLASSIFICATION: EXECUTED AND PASSED | guard.denies_read | an unauthorised read of the guarded inode returned -EPERM
+CLASSIFICATION: EXECUTED AND PASSED | guard.denies_write | an unauthorised write to the guarded inode returned -EPERM
+CLASSIFICATION: EXECUTED AND PASSED | guard.denies_unlink | an unauthorised unlink of the guarded inode returned -EPERM
+CLASSIFICATION: EXECUTED AND PASSED | guard.inode_intact | the guarded file still exists after the refused unlink
+CLASSIFICATION: EXECUTED AND PASSED | guard.authorized_uid_allowed | the authorised uid 65534 still reads the guarded inode
+CLASSIFICATION: EXECUTED AND PASSED | guard.denied_record | the armed refusals are recorded as HIGH denial findings
+CLASSIFICATION: EXECUTED AND PASSED | guard.reload_disarm | SIGHUP with arm=false moves the live guard back to shadow
+CLASSIFICATION: EXECUTED AND PASSED | guard.disarm_restores_access | the same read is allowed again after the disarm reload
+=== summary ===
+kernel=6.1.0-59-amd64
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf
+warden_sha256=25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1
+guarded_path=/tmp/warden-guard-nnPgzc/secret.key
+RESULT guard-test DONE
+=== leftover test processes ===
+none
+PUBLISHED=/root/qual/guard-evidence

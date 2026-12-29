@@ -54,7 +54,7 @@ impl Detector {
             let proc = self.enrich(e);
             let op_str = op.map(|o| o.as_str()).unwrap_or("modify");
             return Some(Finding {
-                source_ts_ns: 0,
+                source_ts_ns: e.ts_ns,
                 event_type: FindingType::FileTamper,
                 severity: Severity::Critical,
                 summary: format!(
@@ -78,7 +78,7 @@ impl Detector {
         // `analyze_cloud_imds_connect`), so actors outside `[app].cgroup_contains`
         // (or hosts without `cgroup_contains`) cannot bypass persistence-rename,
         // canary/ransomware lifecycle, Cloud/AI secret, or webshell detections.
-        let actor_starttime = self.process_engine.borrow().starttime_of_pid(e.actor_pid);
+
         let stage = match op {
             Some(FileOp::Rename) => FileOpStage::Rename,
             Some(FileOp::Unlink) => FileOpStage::Unlink,
@@ -93,10 +93,22 @@ impl Detector {
             ino: i.ino,
         });
         let proc = self.enrich(e);
+        let actor_starttime = self
+            .process_engine
+            .borrow()
+            .starttime_of_pid(e.actor_pid)
+            .or(proc.starttime);
         let in_app_cgroup = self.actor_in_app_cgroup(&proc);
         let in_app_scope =
             !rules.app_files_only || (!self.cfg.app.cgroup_contains.is_empty() && in_app_cgroup);
-        let matched_ransom_ext = if op == Some(FileOp::Rename) && !name.is_empty() {
+        // R26-T2-02: The kernel emits a companion `old_dentry` record tagged with
+        // WARDEN_FILE_F_SRC_PATH on renames so watch_names / secret-move checks stay
+        // blind-free. Skip burst counting, ransomware extension matching, lifecycle
+        // double-counting, and persistence-destination classification on that source record.
+        let is_rename_src =
+            op == Some(FileOp::Rename) && (e.aux & crate::events::WARDEN_FILE_F_SRC_PATH) != 0;
+        let matched_ransom_ext = if op == Some(FileOp::Rename) && !is_rename_src && !name.is_empty()
+        {
             rules
                 .ransom_extensions
                 .iter()
@@ -104,7 +116,7 @@ impl Detector {
         } else {
             None
         };
-        let burst_count = if in_app_scope && rules.burst_threshold > 0 {
+        let burst_count = if !is_rename_src && in_app_scope && rules.burst_threshold > 0 {
             self.record_and_count_burst_for(
                 e.actor_pid,
                 actor_starttime,
@@ -123,17 +135,21 @@ impl Detector {
         // `cloud_ai`, `web_tier`) never shadow a Critical `ransom_extension` or
         // `modification_burst` kill/alert, while preserving `FindingType::NewService`
         // + `wants_kill` when a persistence rename carries ransomware indicators.
-        let rw_obs = self.ransomware.borrow_mut().observe_file_lifecycle(
-            e.actor_pid,
-            actor_starttime,
-            stage,
-            &name,
-            file_id,
-            e.ts_ns,
-        );
+        let rw_obs = if is_rename_src {
+            None
+        } else {
+            self.ransomware.borrow_mut().observe_file_lifecycle(
+                e.actor_pid,
+                actor_starttime,
+                stage,
+                &name,
+                file_id,
+                e.ts_ns,
+            )
+        };
         let mut candidates: Vec<(Severity, u8, Finding)> = Vec::new();
 
-        if op == Some(FileOp::Rename) && !name.is_empty() {
+        if op == Some(FileOp::Rename) && !is_rename_src && !name.is_empty() {
             if let Some(ren_f) = crate::blind_spots::classify_rename_into_persistence("", &name) {
                 let rw_kill = scoped_ransom_kill
                     || (self.cfg.respond.kill_ransomware
@@ -174,7 +190,7 @@ impl Detector {
                     eff_sev,
                     rank,
                     Finding {
-                        source_ts_ns: 0,
+                        source_ts_ns: e.ts_ns,
                         event_type: FindingType::NewService,
                         severity: eff_sev,
                         summary,
@@ -207,7 +223,7 @@ impl Detector {
                 rw.severity,
                 rank,
                 Finding {
-                    source_ts_ns: 0,
+                    source_ts_ns: e.ts_ns,
                     event_type: FindingType::FileTamper,
                     severity: rw.severity,
                     summary: format!(
@@ -236,7 +252,7 @@ impl Detector {
                     ca_file.severity,
                     82,
                     Finding {
-                        source_ts_ns: 0,
+                        source_ts_ns: e.ts_ns,
                         event_type: FindingType::FileTamper,
                         severity: ca_file.severity,
                         summary: format!(
@@ -264,7 +280,7 @@ impl Detector {
                 web_sig.severity,
                 80,
                 Finding {
-                    source_ts_ns: 0,
+                    source_ts_ns: e.ts_ns,
                     event_type: FindingType::FileTamper,
                     severity: web_sig.severity,
                     summary: format!(
@@ -292,7 +308,7 @@ impl Detector {
                     Severity::Critical,
                     95,
                     Finding {
-                        source_ts_ns: 0,
+                        source_ts_ns: e.ts_ns,
                         event_type: FindingType::FileTamper,
                         severity: Severity::Critical,
                         summary: format!(
@@ -319,7 +335,7 @@ impl Detector {
                     Severity::Critical,
                     92,
                     Finding {
-                        source_ts_ns: 0,
+                        source_ts_ns: e.ts_ns,
                         event_type: FindingType::FileTamper,
                         severity: Severity::Critical,
                         summary: format!(

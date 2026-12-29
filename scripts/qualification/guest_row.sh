@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — one guest row for the rc.10 kernel matrix.
+# WARDEN-PRQ-01 — one guest row for the rc.14 kernel matrix.
 #
 # Runs inside the guest. Emits one `CLASSIFICATION:` line per check, the same
 # vocabulary as `scripts/phase6_privileged_validation.sh`, so a row can be read
@@ -8,7 +8,7 @@
 # A BLOCKED row is never a PASS.
 #
 # Inputs (environment):
-#   WARDEN_BIN      path to the rc.10 artifact under test (required)
+#   WARDEN_BIN      path to the rc.14 artifact under test (required)
 #   WORK            writable scratch directory (required, created if missing)
 #   EXPECTED_SHA    expected SHA-256 of WARDEN_BIN (required)
 #   TEST_BIN_DIR    directory holding the four privileged test binaries (optional)
@@ -25,14 +25,56 @@ WORK="${WORK:?WORK is required}"
 EXPECTED_SHA="${EXPECTED_SHA:?EXPECTED_SHA is required}"
 TEST_BIN_DIR="${TEST_BIN_DIR:-}"
 
-mkdir -p "$WORK"
+# Refuse symlinked, non-root-owned, or group/world-accessible WORK directories.
+if [ -L "$WORK" ]; then
+    echo "ERROR: WORK path '$WORK' must not be a symlink" >&2
+    exit 2
+fi
+if [ -e "$WORK" ]; then
+    if [ ! -d "$WORK" ]; then
+        echo "ERROR: WORK path '$WORK' exists and is not a directory" >&2
+        exit 2
+    fi
+    if [ "$(stat -c '%u' "$WORK")" != "0" ]; then
+        echo "ERROR: WORK path '$WORK' must be owned by root (uid 0)" >&2
+        exit 2
+    fi
+    WORK_MODE="$(stat -c '%a' "$WORK")"
+    if [ $(( 8#$WORK_MODE & 8#0077 )) -ne 0 ]; then
+        echo "ERROR: WORK path '$WORK' has overly permissive mode $WORK_MODE" >&2
+        exit 2
+    fi
+else
+    ( umask 077; mkdir -p "$WORK" )
+    if [ "$(stat -c '%u' "$WORK")" != "0" ]; then
+        echo "ERROR: WORK path '$WORK' must be owned by root (uid 0)" >&2
+        exit 2
+    fi
+fi
 chmod 700 "$WORK"
 FAILED=0
+BLOCKED=0
+OBS_PID=""
+PERS_PID=""
+CRON="/etc/cron.d/warden-qual-probe-$$"
+
+cleanup() {
+    rm -f "$CRON" 2>/dev/null || true
+    for pid in "$OBS_PID" "$PERS_PID"; do
+        if [ -n "$pid" ]; then
+            kill -TERM "$pid" 2>/dev/null || true
+            for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+            kill -KILL "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+        fi
+    done
+}
+trap cleanup EXIT
 
 say() { printf '%s\n' "$*"; }
 pass() { say "CLASSIFICATION: EXECUTED AND PASSED | $1 | $2"; }
 fail() { say "CLASSIFICATION: EXECUTED AND FAILED | $1 | $2"; FAILED=1; }
-blocked() { say "CLASSIFICATION: BLOCKED BY ENVIRONMENT | $1 | $2"; }
+blocked() { say "CLASSIFICATION: BLOCKED BY ENVIRONMENT | $1 | $2"; BLOCKED=$((BLOCKED + 1)); }
 fact() { say "# fact: $*"; }
 
 # ── host facts (not checks) ──────────────────────────────────────────────────
@@ -53,6 +95,8 @@ if [ "$GOT_SHA" = "$EXPECTED_SHA" ]; then
     pass artifact.sha256 "$GOT_SHA"
 else
     fail artifact.sha256 "expected $EXPECTED_SHA, got $GOT_SHA"
+    say "RESULT row ABORTED sha256_mismatch failures=$FAILED blocked=$BLOCKED"
+    exit 1
 fi
 
 VERSION_LINE="$("$BIN" --version 2>&1 | head -1)"
@@ -201,6 +245,6 @@ run_priv privileged.xdp_cgroup xdp_cgroup_privileged
 run_priv privileged.udp6_lsm rc2_network_and_lsm_matrix
 run_priv privileged.freeze_thaw freeze_thaw_privileged
 
-say "RESULT row DONE failures=$FAILED"
-[ "$FAILED" -eq 0 ] || exit 1
+say "RESULT row DONE failures=$FAILED blocked=$BLOCKED"
+[ "$FAILED" -eq 0 ] && [ "$BLOCKED" -eq 0 ] || exit 1
 exit 0

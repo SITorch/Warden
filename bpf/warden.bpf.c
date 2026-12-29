@@ -303,6 +303,26 @@ struct {
 	__type(value, struct warden_guard_policy);
 } guarded_inodes SEC(".maps");
 
+/* R30-T1-03: Kernel-observed (i_sb->s_dev, i_ino) mirror populated whenever
+ * guarded_inode_storage hits in guard_inode(), so guard_fd_inode() (FICLONE /
+ * FIDEDUPERANGE) enforces Btrfs subvolume and OverlayFS guards too. */
+/* R43-T1-02: Non-evicting HASH map (was LRU_HASH) so guarded (s_dev, i_ino)
+ * mirrors are never silently evicted under pressure. Any insert overflow sets
+ * guard_kdev_overflow[0] = 1 so guard_fd_inode() fails closed while armed. */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 4096);
+	__type(key, struct warden_inode_key);
+	__type(value, struct warden_guard_policy);
+} guard_kdev_map SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, __u32);
+} guard_kdev_overflow SEC(".maps");
+
 /* RC7-091: BPF_MAP_TYPE_INODE_STORAGE (Linux 5.10+) keyed directly on kernel
  * `struct inode *` so Btrfs subvolume `anon_dev` and OverlayFS backing vs
  * overlay `s_dev` differences never miss `guarded_inodes`. */
@@ -390,8 +410,12 @@ static __always_inline void set_task_taint_for(struct task_struct *task, __u32 t
 		__u32 *cur = bpf_map_lookup_elem(&guard_task_taint, &tgid);
 		if (cur) {
 			__sync_fetch_and_or(cur, bit);
-		} else {
-			bpf_map_update_elem(&guard_task_taint, &tgid, &bit, BPF_NOEXIST);
+		} else if (bpf_map_update_elem(&guard_task_taint, &tgid, &bit, BPF_NOEXIST) != 0) {
+			/* EXT-01 / R24-T1-05: Concurrent sibling insert won the race (-EEXIST);
+			 * re-lookup and OR atomically so no taint bit is ever silently dropped. */
+			cur = bpf_map_lookup_elem(&guard_task_taint, &tgid);
+			if (cur)
+				__sync_fetch_and_or(cur, bit);
 		}
 	}
 }
@@ -406,10 +430,12 @@ static __always_inline __u32 get_current_task_taint(__u32 tgid)
 {
 	struct task_struct *task = bpf_get_current_task_btf();
 	__u32 *st = task ? bpf_task_storage_get(&guard_task_taint_storage, task, 0, 0) : NULL;
-	if (st && *st != 0)
-		return *st;
+	__u32 task_bits = st ? *st : 0u;
 	__u32 *cur = tgid ? bpf_map_lookup_elem(&guard_task_taint, &tgid) : NULL;
-	return cur ? *cur : 0u;
+	__u32 tgid_bits = cur ? *cur : 0u;
+	/* R24-T1-05: Merge per-task and per-TGID taint bits so sibling thread taint
+	 * is never masked when the current thread already has a distinct bit set. */
+	return task_bits | tgid_bits;
 }
 
 static __always_inline unsigned long expand_read_implies_exec(unsigned long prot)
@@ -601,8 +627,14 @@ static __always_inline __u32 classify_file_backing(struct file *f)
 static __always_inline void taint_untrusted_file_exec_mmap(struct file *file)
 {
 	struct inode *inode = BPF_CORE_READ(file, f_inode);
-	__u32 f_uid = inode ? (__u32)BPF_CORE_READ(inode, i_uid.val) : 0u;
-	__u16 f_mode = inode ? (__u16)BPF_CORE_READ(inode, i_mode) : 0u;
+	if (!inode) {
+		/* R24-T1-06: Missing/unreadable inode must fail closed as untrusted. */
+		__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+		set_task_taint(tgid, WARDEN_TASK_TAINT_UNTRUSTED_EXEC_MMAP);
+		return;
+	}
+	__u32 f_uid = (__u32)BPF_CORE_READ(inode, i_uid.val);
+	__u16 f_mode = (__u16)BPF_CORE_READ(inode, i_mode);
 	if (classify_file_backing(file) != 0 || f_uid != 0u || (f_mode & 0022u) != 0u) {
 		__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
 		set_task_taint(tgid, WARDEN_TASK_TAINT_UNTRUSTED_EXEC_MMAP);
@@ -1836,9 +1868,15 @@ static __always_inline int do_warden_on_commit_creds(struct cred *new)
 	e->aux2    = old_euid;   /* old euid */
 	e->cap_old = cap_old;
 	e->cap_new = cap_new;
-	/* W8-M03 / RC7-185: 2 = escalation into init_user_ns, 1 = sandbox unshare,
-	 * 0 = same user_ns transition. */
-	e->target_pid = to_init_userns * 2u + (1u - to_init_userns) * user_ns_changed;
+	/* W8-M03 / RC7-185 / R24-T1-01: low 2 bits = user_ns transition (2 = init_user_ns
+	 * escape, 1 = sandbox unshare, 0 = same user_ns); upper bits flag any-ID-to-root
+	 * (uid/suid/fsuid/euid) and non-effective (permitted/ambient) capability gains. */
+	__u32 cred_flags = to_init_userns * 2u + (1u - to_init_userns) * user_ns_changed;
+	if (became_root)
+		cred_flags |= WARDEN_CREDS_F_ANY_ID_TO_ROOT;
+	if (((cap_perm_new & ~cap_perm_old) | (cap_amb_new & ~cap_amb_old)) != 0)
+		cred_flags |= WARDEN_CREDS_F_NON_EFF_CAP_GAIN;
+	e->target_pid = cred_flags;
 
 	count_submit(WARDEN_CREDS);
 	bpf_ringbuf_submit(e, 0);
@@ -1976,7 +2014,7 @@ static __always_inline int do_warden_on_inode_rename(struct inode *old_dir, stru
 			__builtin_memset(e2, 0, sizeof(*e2));
 			e2->kind = WARDEN_FILE;
 			fill_actor(e2);
-			e2->aux = WARDEN_FILE_RENAME;
+			e2->aux = WARDEN_FILE_RENAME | WARDEN_FILE_F_SRC_PATH;
 			fill_dentry_inode(e2, new_ino ? new_dentry : old_dentry);
 			fill_dentry_ladder(e2, old_dentry);
 			count_submit(WARDEN_FILE);
@@ -2248,7 +2286,28 @@ int BPF_KPROBE(warden_on_bpf, int cmd, union bpf_attr *attr)
 			if (!bpf_map_lookup_elem(&warden_owned_maps, &map_id))
 				return 0;
 		} else {
-			return 0;
+			/* R44-T1-03: Resolve map_fd via current->files->fdt->fd[ufd] so
+			 * non-LSM kernels still observe foreign map mutations on held/pinned
+			 * Warden map FDs instead of silently returning 0. */
+			__u32 map_fd = (cmd == BPF_MAP_UPDATE_BATCH || cmd == BPF_MAP_DELETE_BATCH)
+				? BPF_CORE_READ(attr, batch.map_fd)
+				: BPF_CORE_READ(attr, map_fd);
+			struct task_struct *task = bpf_get_current_task_btf();
+			struct files_struct *files = task ? BPF_CORE_READ(task, files) : NULL;
+			struct fdtable *fdt = files ? BPF_CORE_READ(files, fdt) : NULL;
+			__u32 max_fds = fdt ? BPF_CORE_READ(fdt, max_fds) : 0;
+			struct file **fds = fdt ? BPF_CORE_READ(fdt, fd) : NULL;
+			if (!fds || map_fd >= max_fds)
+				return 0;
+			struct file *f = NULL;
+			if (bpf_probe_read_kernel(&f, sizeof(f), &fds[map_fd]) < 0 || !f)
+				return 0;
+			struct bpf_map *owned_map = (struct bpf_map *)BPF_CORE_READ(f, private_data);
+			if (!owned_map)
+				return 0;
+			__u32 map_id = BPF_CORE_READ(owned_map, id);
+			if (!bpf_map_lookup_elem(&warden_owned_maps, &map_id))
+				return 0;
 		}
 	} else if (cmd != BPF_PROG_LOAD && cmd != BPF_LINK_CREATE &&
 	    cmd != BPF_LINK_UPDATE && cmd != BPF_LINK_DETACH &&
@@ -2346,6 +2405,16 @@ static __always_inline __u32 classify_mount_fstype(const char *type)
 	    fs[4] == 'r' && fs[5] == 'i' && fs[6] == 't' && fs[7] == 'y' &&
 	    fs[8] == 'f' && fs[9] == 's' && fs[10] == '\0')
 		return WARDEN_MOUNT_FS_SECURITYFS;
+	if (fs[0] == 'd' && fs[1] == 'e' && fs[2] == 'v' && fs[3] == 't' &&
+	    fs[4] == 'm' && fs[5] == 'p' && fs[6] == 'f' && fs[7] == 's' &&
+	    fs[8] == '\0')
+		return WARDEN_MOUNT_FS_DEVTMPFS;
+	if (fs[0] == 'p' && fs[1] == 'r' && fs[2] == 'o' && fs[3] == 'c' &&
+	    fs[4] == '\0')
+		return WARDEN_MOUNT_FS_PROC;
+	if (fs[0] == 's' && fs[1] == 'y' && fs[2] == 's' && fs[3] == 'f' &&
+	    fs[4] == 's' && fs[5] == '\0')
+		return WARDEN_MOUNT_FS_SYSFS;
 	return WARDEN_MOUNT_FS_NONE;
 }
 
@@ -2364,7 +2433,8 @@ int BPF_KPROBE(warden_on_sb_mount, const char *dev_name, const struct path *path
 	e->kind = WARDEN_MOUNT;
 	fill_actor(e);
 	fill_exe_inode(e, false);
-	e->aux = (__u32)flags; /* low 32 bits of the MS_* mount flags (MS_BIND, …) */
+	/* R24-T1-03: Mask out top 4 synthetic discriminator bits (MOVE_MOUNT/PIVOT_ROOT/UMOUNT/TRUNCATED). */
+	e->aux = (__u32)flags & 0x0FFFFFFFu;
 	e->aux2 = classify_mount_fstype(type);
 
 	/* dev_name can be NULL (e.g. a remount or a virtual fs); leave filename empty
@@ -2401,9 +2471,27 @@ int BPF_KPROBE(warden_on_move_mount, const struct path *from_path,
 	e->aux = WARDEN_MOUNT_MOVE_MOUNT;
 
 	if (from_path) {
+		/* R45-T1-01: Classify source filesystem type on new mount API
+		 * (fsopen/fsmount/move_mount) so kernel-FS and container-escape
+		 * detection in userspace receives the real fstype in aux2. */
+		struct vfsmount *mnt = BPF_CORE_READ(from_path, mnt);
+		if (mnt) {
+			struct super_block *sb = BPF_CORE_READ(mnt, mnt_sb);
+			const char *fstype = sb ? BPF_CORE_READ(sb, s_type, name) : NULL;
+			e->aux2 = classify_mount_fstype(fstype);
+		}
 		struct dentry *dentry = BPF_CORE_READ(from_path, dentry);
-		if (dentry)
+		if (dentry) {
 			fill_dentry_ladder(e, dentry);
+			/* R25-T2-08: Check if the 4-level ladder reached root; if d3 != d3->d_parent,
+			 * the path is truncated and userspace must NOT fabricate a leading '/'. */
+			struct dentry *d1 = BPF_CORE_READ(dentry, d_parent);
+			struct dentry *d2 = BPF_CORE_READ(d1, d_parent);
+			struct dentry *d3 = BPF_CORE_READ(d2, d_parent);
+			struct dentry *d4 = BPF_CORE_READ(d3, d_parent);
+			if (d3 && d4 && d3 != d4)
+				e->aux |= WARDEN_MOUNT_MOVE_SRC_TRUNCATED;
+		}
 	}
 	if (to_path) {
 		struct dentry *dentry = BPF_CORE_READ(to_path, dentry);
@@ -2462,6 +2550,9 @@ int BPF_KPROBE(warden_on_sb_umount, struct vfsmount *mnt, int flags)
 	fill_exe_inode(e, false);
 	e->aux = ((__u32)flags & 0xFFFFu) | WARDEN_MOUNT_UMOUNT;
 	if (mnt) {
+		struct super_block *sb = BPF_CORE_READ(mnt, mnt_sb);
+		const char *fstype = sb ? BPF_CORE_READ(sb, s_type, name) : NULL;
+		e->aux2 = classify_mount_fstype(fstype);
 		struct dentry *dentry = BPF_CORE_READ(mnt, mnt_root);
 		if (dentry) {
 			fill_dentry_ladder(e, dentry);
@@ -2507,10 +2598,18 @@ int BPF_KPROBE(warden_on_sb_umount, struct vfsmount *mnt, int flags)
  * The decision is deliberately tiny and branch-cheap — it runs on the open/mmap/
  * unlink/rename/setattr hot path for EVERY file, so the common case (inode not
  * guarded) is a single hash lookup that misses and returns 0 immediately. */
+/* Internal-only high bit on the hook argument: skip the WARDEN_ACCESS ring
+ * emission while keeping the exact policy/deny decision. Used by the bounded
+ * FIDEDUPERANGE destination loop, whose 127 iterations re-walk the decision
+ * callee on Linux 5.15 and would otherwise cross the 1M-insn verifier limit. */
+#define WARDEN_ACCESS_NO_EMIT 0x80000000U
+
 static __attribute__((noinline)) int guard_inode_decide(struct warden_guard_policy *pol,
 						      __u64 dev, __u64 ino,
 						      __u32 intent, __u32 hook)
 {
+	__u32 emit_event = (hook & WARDEN_ACCESS_NO_EMIT) == 0;
+	hook &= ~WARDEN_ACCESS_NO_EMIT;
 	/* WARDEN-V6-03 / RC7-255: Ancestor directory inodes pinned with DIR_NO_RENAME
 	 * block unauthorized rename/unlink/setattr (chmod/chown/truncate) tampers, never
 	 * normal directory traversal/reads. */
@@ -2546,13 +2645,18 @@ static __attribute__((noinline)) int guard_inode_decide(struct warden_guard_poli
 	 * Sensitive-file observation (`observe_hit` when `!deny_hit` or authorized)
 	 * emits metadata-only WARDEN_ACCESS with WARDEN_ACCESS_OBSERVED and NEVER
 	 * returns -EPERM. */
+	/* R43-T1-03: Check real uid, effective euid, AND fsuid so a setuid-root
+	 * binary that calls setfsuid(authorized_uid) cannot bypass deny_intents
+	 * when WARDEN_GUARD_ALLOW_ROOT is disabled. */
 	__u32 uid = (__u32)bpf_get_current_uid_gid();
 	struct task_struct *task = bpf_get_current_task_btf();
+	__u32 euid = BPF_CORE_READ(task, cred, euid.val);
 	__u32 fsuid = BPF_CORE_READ(task, cred, fsuid.val);
 	bool allow_root = (pol->flags & WARDEN_GUARD_ALLOW_ROOT) != 0;
 	bool authorized_for_deny =
-		(uid == pol->authorized_uid && fsuid == pol->authorized_uid) ||
-		(allow_root && uid == 0 && fsuid == 0);
+		(uid == pol->authorized_uid && euid == pol->authorized_uid &&
+		 fsuid == pol->authorized_uid) ||
+		(allow_root && uid == 0 && euid == 0 && fsuid == 0);
 	if (!authorized_for_deny && (pol->flags & WARDEN_GUARD_ALLOW_INIT)) {
 		__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
 		__u32 agent_tgid = agent_self_tgid();
@@ -2610,7 +2714,7 @@ static __attribute__((noinline)) int guard_inode_decide(struct warden_guard_poli
 	/* Emit a WARDEN_ACCESS record if the access sensor is emitting. We still
 	 * enforce the verdict even if emission is muted — denial must not depend on a
 	 * log channel — but muting lets an operator quiet a noisy shadow window. */
-	if (sensor_emitting(CFG_ACCESS_EMIT)) {
+	if (emit_event && sensor_emitting(CFG_ACCESS_EMIT)) {
 		struct warden_event *e = warden_reserve_event(WARDEN_ACCESS);
 		if (e) {
 			__builtin_memset(e, 0, sizeof(*e));
@@ -2655,7 +2759,23 @@ static __always_inline int guard_inode(struct inode *inode, __u32 intent, __u32 
 	if (key.ino == 0)
 		return 0; /* anon/pipe/socket inode — never a guarded file */
 
-	if (!pol) {
+	if (pol) {
+		/* R30-T1-03: Keep guard_kdev_map synced with kernel (i_sb->s_dev, i_ino). */
+		struct warden_guard_policy *mirror = bpf_map_lookup_elem(&guard_kdev_map, &key);
+		if (!mirror || mirror->deny_intents != pol->deny_intents ||
+		    mirror->authorized_uid != pol->authorized_uid ||
+		    mirror->flags != pol->flags ||
+		    mirror->observe_intents != pol->observe_intents ||
+		    mirror->authorized_exe_dev != pol->authorized_exe_dev ||
+		    mirror->authorized_exe_ino != pol->authorized_exe_ino)
+			if (bpf_map_update_elem(&guard_kdev_map, &key, pol, BPF_ANY) < 0) {
+				__u32 z = 0;
+				__u32 one = 1;
+				bpf_map_update_elem(&guard_kdev_overflow, &z, &one, BPF_ANY);
+			}
+	} else {
+		if (bpf_map_lookup_elem(&guard_kdev_map, &key))
+			bpf_map_delete_elem(&guard_kdev_map, &key);
 		pol = bpf_map_lookup_elem(&guarded_inodes, &key);
 		if (!pol)
 			return 0; /* not a file we guard — the overwhelmingly common path */
@@ -2712,13 +2832,22 @@ static __attribute__((noinline)) int guard_fd_inode(int fd, __u32 intent, __u32 
 	__u64 dev = 0;
 	__u64 ino = 0;
 	if (!current_fd_inode_key(fd, &dev, &ino))
-		return 0;
+		return enforce_armed() ? -EPERM : 0;
 	struct warden_inode_key key = {};
 	key.dev = dev;
 	key.ino = ino;
 	struct warden_guard_policy *pol = bpf_map_lookup_elem(&guarded_inodes, &key);
 	if (!pol)
+		pol = bpf_map_lookup_elem(&guard_kdev_map, &key);
+	if (!pol) {
+		/* R43-T1-02: If non-evicting guard_kdev_map ever hit capacity, fail
+		 * closed on reflink/dedupe fd checks while armed. */
+		__u32 z = 0;
+		__u32 *ovf = bpf_map_lookup_elem(&guard_kdev_overflow, &z);
+		if (ovf && *ovf != 0 && enforce_armed())
+			return -EPERM;
 		return 0;
+	}
 	int ret = guard_inode_decide(pol, dev, ino, intent, hook);
 	/* Keep the caller's per-iteration sequence value live to the end of the
 	 * call: on kernels with the 6.8 verifier (inexact loop-state comparison
@@ -3053,9 +3182,13 @@ static __always_inline int env_match_at(__u64 addr, __u64 j, __u64 span)
 {
 	if (j + 9 > span)
 		return 0;
-	__u8 buf[11] = {};
-	if (j + 11 <= span) {
+	__u8 buf[16] = {};
+	if (j + 16 <= span) {
 		if (bpf_probe_read_user(buf, sizeof(buf),
+					(const void *)(addr + j)) < 0)
+			return 1;
+	} else if (j + 11 <= span) {
+		if (bpf_probe_read_user(buf, 11,
 					(const void *)(addr + j)) < 0)
 			return 1;
 	} else {
@@ -3071,6 +3204,13 @@ static __always_inline int env_match_at(__u64 addr, __u64 j, __u64 span)
 		return 1;
 	if (buf[3] == 'A' && buf[4] == 'U' && buf[5] == 'D' &&
 	    buf[6] == 'I' && buf[7] == 'T' && buf[8] == '=')
+		return 1;
+	/* R19-T1-06: Preserve task taint when LD_LIBRARY_PATH= is present. */
+	if (buf[3] == 'L' && buf[4] == 'I' && buf[5] == 'B' &&
+	    buf[6] == 'R' && buf[7] == 'A' && buf[8] == 'R' &&
+	    buf[9] == 'Y' && buf[10] == '_' && buf[11] == 'P' &&
+	    buf[12] == 'A' && buf[13] == 'T' && buf[14] == 'H' &&
+	    buf[15] == '=')
 		return 1;
 	return 0;
 }
@@ -3199,8 +3339,22 @@ int BPF_PROG(warden_guard_task_prctl, int option, unsigned long arg2,
 	if (option == PR_SET_MM && (arg2 == PR_SET_MM_EXE_FILE || arg2 == PR_SET_MM_MAP)) {
 		__u32 tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
 		set_task_taint(tgid, WARDEN_TASK_TAINT_PR_MM_EXE);
-		if (enforce_armed() && (pid_is_protected(tgid) || tgid == agent_self_tgid()))
+		if (enforce_armed() && (pid_is_protected(tgid) || tgid == agent_self_tgid())) {
+			/* EXT-04: Emit ringbuf telemetry on armed self-protection prctl deny. */
+			struct warden_event *e = warden_reserve_event(WARDEN_SIGNAL);
+			if (e) {
+				__builtin_memset(e, 0, sizeof(*e));
+				e->kind = WARDEN_SIGNAL;
+				fill_actor(e);
+				fill_exe_inode(e, false);
+				e->target_pid = tgid;
+				e->aux = (__u32)option;
+				e->aux2 = 1u;
+				count_submit(WARDEN_SIGNAL);
+				bpf_ringbuf_submit(e, 0);
+			}
 			return -EPERM;
+		}
 	}
 	return 0;
 }
@@ -3220,8 +3374,22 @@ int BPF_PROG(warden_guard_ptrace_access, struct task_struct *child, unsigned int
 
 	if (!enforce_armed())
 		return 0;
-	if (pid_is_protected(target) || target == agent_tgid)
+	if (pid_is_protected(target) || target == agent_tgid) {
+		/* EXT-04: Emit ringbuf telemetry on armed self-protection ptrace deny. */
+		struct warden_event *e = warden_reserve_event(WARDEN_PTRACE);
+		if (e) {
+			__builtin_memset(e, 0, sizeof(*e));
+			e->kind = WARDEN_PTRACE;
+			fill_actor(e);
+			fill_exe_inode(e, false);
+			e->target_pid = target;
+			e->aux = mode;
+			e->aux2 = 1u;
+			count_submit(WARDEN_PTRACE);
+			bpf_ringbuf_submit(e, 0);
+		}
 		return -EPERM;
+	}
 
 	struct mm_struct *mm = child ? child->mm : NULL;
 	struct file *exe = mm ? mm->exe_file : NULL;
@@ -3242,10 +3410,11 @@ int BPF_PROG(warden_guard_bpf_map, struct bpf_map *map, fmode_t fmode)
 		return 0;
 	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
 	__u32 agent_tgid = agent_self_tgid();
-	/* W8-HI-01: Only protect Warden's maps once this Warden instance has
-	 * registered its agent tgid. Before registration (or after teardown) do not
-	 * block unrelated writers and do not manufacture a BPFLOAD claim. */
-	if (agent_tgid == 0 || self_tgid == agent_tgid)
+	/* H-04: Fail CLOSED when CFG_AGENT_TGID is unset (for example a PID
+	 * namespace identity-resolution failure): Warden cannot prove the writer is
+	 * itself, so foreign writes to Warden-owned maps are denied rather than
+	 * silently permitted. Only a registered Warden TGID is exempt. */
+	if (agent_tgid != 0 && self_tgid == agent_tgid)
 		return 0;
 
 	struct warden_event *e = warden_reserve_event(WARDEN_BPFLOAD);
@@ -3261,8 +3430,9 @@ int BPF_PROG(warden_guard_bpf_map, struct bpf_map *map, fmode_t fmode)
 		count_submit(WARDEN_BPFLOAD);
 		bpf_ringbuf_submit(e, 0);
 	}
-	/* W8-HI-01: Block foreign write access to Warden's own BPF maps whenever
-	 * agent_tgid is registered (even in observe/shadow mode). */
+	/* W8-HI-01 / H-04: Block foreign write access to Warden's own BPF maps
+	 * (even in observe/shadow mode), including when agent_tgid is not yet
+	 * registered or could not be resolved. */
 	return -EPERM;
 }
 
@@ -3295,15 +3465,34 @@ int BPF_PROG(warden_guard_task_kill, struct task_struct *p,
 
 	__u32 target = BPF_CORE_READ(p, tgid);
 	__u32 agent_tgid = agent_self_tgid();
-	if (target == 0 || agent_tgid == 0)
+	if (target == 0)
 		return 0;
-	if (target != agent_tgid && !pid_is_protected(target))
+	/* H-04: task_kill is host-wide and must fail SAFE when Warden's own TGID
+	 * is unset. Agent identity is unknown in a reset/teardown window, so an
+	 * unset agent_tgid may only deny targets explicitly registered in
+	 * protected_pids; it must never turn every kill in the system into
+	 * -EPERM. When identity is known, Warden's own TGID is protected too. */
+	if (!pid_is_protected(target) &&
+	    (agent_tgid == 0 || target != agent_tgid))
 		return 0;
 
 	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
 	if (self_tgid == target || self_tgid == agent_tgid || self_tgid == 1)
 		return 0;
 
+	/* EXT-04: Emit ringbuf telemetry on armed self-protection kill deny. */
+	struct warden_event *e = warden_reserve_event(WARDEN_SIGNAL);
+	if (e) {
+		__builtin_memset(e, 0, sizeof(*e));
+		e->kind = WARDEN_SIGNAL;
+		fill_actor(e);
+		fill_exe_inode(e, false);
+		e->target_pid = target;
+		e->aux = (__u32)sig;
+		e->aux2 = 1u;
+		count_submit(WARDEN_SIGNAL);
+		bpf_ringbuf_submit(e, 0);
+	}
 	return -EPERM;
 }
 
@@ -3410,89 +3599,99 @@ struct warden_rtattr {
 	__u16 rta_type;
 };
 
+/* Flattened message/attribute walk. The original nested 64x64 loops were
+ * rejected by the Linux 6.8 verifier (1M-insn complexity limit). A single
+ * bounded walk with a total step budget keeps loop-state growth linear;
+ * anything that does not finish within the budget still fails closed. */
+#define WARDEN_NLMSG_MAX_STEPS 128U
+
 static __always_inline bool warden_netlink_msg_has_xdp(const unsigned char *data,
 							__u32 len)
 {
 	if (!data || len < WARDEN_NLMSG_HDRLEN)
 		return false;
 	__u32 off = 0;
-	bool msgs_done = false;
+	__u32 mlen = 0;
+	__u32 aoff = 0;
+	bool in_attrs = false;
+	bool done = false;
 	bool malformed = false;
 #pragma clang loop unroll(disable)
-	for (int mi = 0; mi < 64; mi++) {
-		if (off >= len) {
-			msgs_done = true;
-			break;
-		}
-		if (len - off < WARDEN_NLMSG_HDRLEN) {
-			malformed = true;
-			break;
-		}
-		struct warden_nlmsghdr nlh = {};
-		if (bpf_probe_read_kernel(&nlh, sizeof(nlh), data + off) < 0) {
-			malformed = true;
-			break;
-		}
-		__u32 mlen = nlh.nlmsg_len;
-		if (mlen < WARDEN_NLMSG_HDRLEN || mlen > len - off) {
-			malformed = true;
-			break;
-		}
-		if ((nlh.nlmsg_type == WARDEN_RTM_NEWLINK ||
-		     nlh.nlmsg_type == WARDEN_RTM_SETLINK) &&
-		    mlen >= WARDEN_NLMSG_HDRLEN + WARDEN_IFINFOMSG_LEN) {
-			__u32 aoff = WARDEN_NLMSG_HDRLEN + WARDEN_IFINFOMSG_LEN;
-			bool attrs_done = false;
-			bool attrs_malformed = false;
-#pragma clang loop unroll(disable)
-			for (int ai = 0; ai < 64; ai++) {
-				if (aoff >= mlen) {
-					attrs_done = true;
-					break;
-				}
-				if (mlen - aoff < sizeof(struct warden_rtattr)) {
-					attrs_malformed = true;
-					break;
-				}
-				struct warden_rtattr rta = {};
-				if (bpf_probe_read_kernel(&rta, sizeof(rta),
-							  data + off + aoff) < 0) {
-					attrs_malformed = true;
-					break;
-				}
-				__u16 alen = rta.rta_len;
-				__u16 atype = rta.rta_type & WARDEN_NLA_TYPE_MASK;
-				if (alen < sizeof(struct warden_rtattr)) {
-					attrs_malformed = true;
-					break;
-				}
-				if (atype == WARDEN_IFLA_XDP)
-					return true;
-				__u32 step = ((__u32)alen + 3u) & ~3u;
-				if (step > mlen - aoff) {
-					attrs_malformed = true;
-					break;
-				}
-				aoff += step;
+	for (int step = 0; step < (int)WARDEN_NLMSG_MAX_STEPS; step++) {
+		if (!in_attrs) {
+			if (off >= len) {
+				done = true;
+				break;
 			}
-			/* More than 64 attributes in one link-config request is not a
-			 * shape the route parser handles benignly; fail closed. */
-			if (!attrs_done && !attrs_malformed)
-				return true;
-			if (attrs_malformed)
+			if (len - off < WARDEN_NLMSG_HDRLEN) {
 				malformed = true;
+				break;
+			}
+			struct warden_nlmsghdr nlh = {};
+			if (bpf_probe_read_kernel(&nlh, sizeof(nlh),
+						  data + off) < 0) {
+				malformed = true;
+				break;
+			}
+			mlen = nlh.nlmsg_len;
+			if (mlen < WARDEN_NLMSG_HDRLEN || mlen > len - off) {
+				malformed = true;
+				break;
+			}
+			if ((nlh.nlmsg_type == WARDEN_RTM_NEWLINK ||
+			     nlh.nlmsg_type == WARDEN_RTM_SETLINK) &&
+			    mlen >= WARDEN_NLMSG_HDRLEN + WARDEN_IFINFOMSG_LEN) {
+				in_attrs = true;
+				aoff = WARDEN_NLMSG_HDRLEN + WARDEN_IFINFOMSG_LEN;
+				continue;
+			}
+			__u32 mstep = (mlen + 3u) & ~3u;
+			if (mstep == 0 || mstep > len - off) {
+				malformed = true;
+				break;
+			}
+			off += mstep;
+		} else {
+			if (aoff >= mlen) {
+				__u32 mstep = (mlen + 3u) & ~3u;
+				if (mstep == 0 || mstep > len - off) {
+					malformed = true;
+					break;
+				}
+				off += mstep;
+				in_attrs = false;
+				continue;
+			}
+			if (mlen - aoff < sizeof(struct warden_rtattr)) {
+				malformed = true;
+				break;
+			}
+			struct warden_rtattr rta = {};
+			if (bpf_probe_read_kernel(&rta, sizeof(rta),
+						  data + off + aoff) < 0) {
+				malformed = true;
+				break;
+			}
+			__u16 alen = rta.rta_len;
+			__u16 atype = rta.rta_type & WARDEN_NLA_TYPE_MASK;
+			if (alen < sizeof(struct warden_rtattr)) {
+				malformed = true;
+				break;
+			}
+			if (atype == WARDEN_IFLA_XDP)
+				return true;
+			__u32 astep = ((__u32)alen + 3u) & ~3u;
+			if (astep > mlen - aoff) {
+				malformed = true;
+				break;
+			}
+			aoff += astep;
 		}
-		if (malformed)
-			break;
-		__u32 mstep = (mlen + 3u) & ~3u;
-		if (mstep == 0 || mstep > len - off) {
-			malformed = true;
-			break;
-		}
-		off += mstep;
 	}
-	if (!msgs_done && !malformed)
-		return true; /* too many messages to inspect: fail closed */
+	if (malformed)
+		return true; /* malformed/unreadable netlink message: fail closed */
+	if (!done)
+		return true; /* too many messages/attributes to inspect: fail closed */
 	return false;
 }
 
@@ -3503,9 +3702,18 @@ int BPF_PROG(warden_guard_netlink_send, struct sock *sk, struct sk_buff *skb)
 		return 0;
 	if (BPF_CORE_READ(sk, sk_protocol) != 0) /* NETLINK_ROUTE */
 		return 0;
-	__u32 len = BPF_CORE_READ(skb, len);
-	unsigned char *data = BPF_CORE_READ(skb, data);
-	if (!warden_netlink_msg_has_xdp(data, len))
+	__u32 data_len = BPF_CORE_READ(skb, data_len);
+	bool suspicious = false;
+	if (data_len != 0) {
+		/* Nonlinear sk_buff payload cannot be linearly scanned via skb->data;
+		 * fail closed for non-Warden actors when armed. */
+		suspicious = true;
+	} else {
+		__u32 len = BPF_CORE_READ(skb, len);
+		unsigned char *data = BPF_CORE_READ(skb, data);
+		suspicious = warden_netlink_msg_has_xdp(data, len);
+	}
+	if (!suspicious)
 		return 0;
 	__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
 	__u32 agent_tgid = agent_self_tgid();
@@ -3518,32 +3726,21 @@ int BPF_PROG(warden_guard_netlink_send, struct sock *sk, struct sk_buff *skb)
 
 /* W8-HI-04: Dedicated mount/umount guard that denies all non-Warden actors
  * (ignoring allow_root / authorized_uid == 0) whenever an inode or ancestor
- * directory is guarded and enforcement is armed. */
-static __attribute__((noinline)) int guard_mount_inode_slow(struct inode *inode);
-
-static __always_inline int guard_mount_inode(struct inode *inode)
+ * directory is guarded and enforcement is armed.
+ *
+ * Verifier boundary: Linux 5.15 does not preserve PTR_TO_BTF_ID or stack
+ * pointer types across BPF-to-BPF calls, and rejects such arguments outright
+ * on several kernels. The shared decision helper therefore takes only the
+ * map-value policy pointer plus scalar (dev, ino); typed inode pointers stay
+ * inside the inline walker that owns them, where bpf_inode_storage_get() sees
+ * a verifier-typed `struct inode *`. `warden_guard_sb_umount`'s mountpoint
+ * walk reads dentries/inodes via BPF_CORE_READ (scalar pointers) and uses the
+ * hash-keyed fallback, which still consults every guarded inode. */
+static __attribute__((noinline)) int
+guard_mount_decide(struct warden_guard_policy *pol, __u64 dev, __u64 ino)
 {
-	return guard_mount_inode_slow(inode);
-}
-
-static __attribute__((noinline)) int guard_mount_inode_slow(struct inode *inode)
-{
-	if (!inode)
+	if (!pol)
 		return 0;
-	struct warden_inode_key key = {};
-	key.ino = (__u64)BPF_CORE_READ(inode, i_ino);
-	key.dev = (__u64)BPF_CORE_READ(inode, i_sb, s_dev);
-	if (key.ino == 0)
-		return 0;
-	/* RC7-091 / W8-HI-04: inode-storage first so Btrfs subvolume and OverlayFS
-	 * backing inodes resolve regardless of `s_dev`, then the hash fallback. */
-	struct warden_guard_policy *pol =
-		bpf_inode_storage_get(&guarded_inode_storage, inode, 0, 0);
-	if (!pol) {
-		pol = bpf_map_lookup_elem(&guarded_inodes, &key);
-		if (!pol)
-			return 0;
-	}
 	if (pol->deny_intents == 0 && (pol->flags & WARDEN_GUARD_DIR_NO_RENAME) == 0)
 		return 0;
 	__u32 armed = enforce_armed();
@@ -3564,8 +3761,8 @@ static __attribute__((noinline)) int guard_mount_inode_slow(struct inode *inode)
 				| (pol->flags & WARDEN_GUARD_ALLOW_ROOT
 					   ? WARDEN_ACCESS_ALLOW_ROOT
 					   : 0);
-			e->cap_old = key.dev;
-			e->cap_new = key.ino;
+			e->cap_old = dev;
+			e->cap_new = ino;
 			e->target_pid = pol->authorized_uid;
 			count_submit(WARDEN_ACCESS);
 			bpf_ringbuf_submit(e, 0);
@@ -3574,6 +3771,48 @@ static __attribute__((noinline)) int guard_mount_inode_slow(struct inode *inode)
 	if (verdict < 0)
 		return -EPERM;
 	return 0;
+}
+
+static __always_inline int guard_mount_inode_typed(struct inode *inode)
+{
+	if (!inode)
+		return 0;
+	struct warden_inode_key key = {};
+	key.ino = (__u64)BPF_CORE_READ(inode, i_ino);
+	key.dev = (__u64)BPF_CORE_READ(inode, i_sb, s_dev);
+	if (key.ino == 0)
+		return 0;
+	/* RC7-091 / W8-HI-04: inode-storage first so Btrfs subvolume and OverlayFS
+	 * backing inodes resolve regardless of `s_dev`, then the hash fallback. */
+	struct warden_guard_policy *pol =
+		bpf_inode_storage_get(&guarded_inode_storage, inode, 0, 0);
+	if (!pol) {
+		pol = bpf_map_lookup_elem(&guarded_inodes, &key);
+		if (!pol)
+			return 0;
+	}
+	return guard_mount_decide(pol, (__u64)key.dev, (__u64)key.ino);
+}
+
+static __always_inline int guard_mount_inode(struct inode *inode)
+{
+	return guard_mount_inode_typed(inode);
+}
+
+/* Scalar-key equivalent for inodes obtained through BPF_CORE_READ, where the
+ * verifier (correctly, on 5.15) treats the read-back pointer as an untrusted
+ * scalar and will not accept it for inode storage. */
+static __always_inline int guard_mount_inode_keyed(__u64 dev, __u64 ino)
+{
+	if (ino == 0)
+		return 0;
+	struct warden_inode_key key = {};
+	key.ino = ino;
+	key.dev = dev;
+	struct warden_guard_policy *pol = bpf_map_lookup_elem(&guarded_inodes, &key);
+	if (!pol)
+		return 0;
+	return guard_mount_decide(pol, dev, ino);
 }
 
 /* Walk the mounted dentry and its ancestors (bounded to 16 levels so the
@@ -3597,7 +3836,8 @@ static __always_inline int guard_mount_dentry(struct dentry *dentry)
 			return 0;
 		cur = parent;
 	}
-	return 0;
+	/* R13-M-01: 16-level walk truncated before reaching root; fail closed when armed. */
+	return enforce_armed() ? -EPERM : 0;
 }
 
 SEC("lsm/sb_mount")
@@ -3638,6 +3878,32 @@ int BPF_PROG(warden_guard_move_mount, const struct path *from_path,
 	return 0;
 }
 
+static __always_inline int guard_mount_dentry_probe(struct dentry *dentry)
+{
+	if (!dentry)
+		return 0;
+	struct dentry *cur = dentry;
+#pragma clang loop unroll(disable)
+	for (int i = 0; i < 16; i++) {
+		if (!cur)
+			return 0;
+		struct inode *inode = BPF_CORE_READ(cur, d_inode);
+		int r = 0;
+		if (inode) {
+			__u64 ino = (__u64)BPF_CORE_READ(inode, i_ino);
+			__u64 dev = (__u64)BPF_CORE_READ(inode, i_sb, s_dev);
+			r = guard_mount_inode_keyed(dev, ino);
+		}
+		if (r)
+			return r;
+		struct dentry *parent = BPF_CORE_READ(cur, d_parent);
+		if (!parent || parent == cur)
+			return 0;
+		cur = parent;
+	}
+	return enforce_armed() ? -EPERM : 0;
+}
+
 SEC("lsm/sb_umount")
 int BPF_PROG(warden_guard_sb_umount, struct vfsmount *mnt, int flags)
 {
@@ -3648,7 +3914,25 @@ int BPF_PROG(warden_guard_sb_umount, struct vfsmount *mnt, int flags)
 	if (agent_tgid != 0 && self_tgid == agent_tgid)
 		return 0;
 	struct dentry *root = mnt->mnt_root;
-	return guard_mount_dentry(root);
+	int ret = guard_mount_dentry(root);
+	if (ret)
+		return ret;
+	/* R16-M-05 / R17-T1-03: Also inspect mnt->mnt_mountpoint (the directory
+	 * this mount is mounted over) using CO-RE field existence guards and
+	 * scalar arithmetic so verifiers never reject PTR_TO_BTF_ID subtraction. */
+	if (bpf_core_field_exists(((struct mount *)0)->mnt) &&
+	    bpf_core_field_exists(((struct mount *)0)->mnt_mountpoint)) {
+		unsigned long mnt_addr = (unsigned long)mnt;
+		unsigned long off = bpf_core_field_offset(struct mount, mnt);
+		if (mnt_addr > off) {
+			const struct mount *real_mnt =
+				(const struct mount *)(mnt_addr - off);
+			struct dentry *mp = BPF_CORE_READ(real_mnt, mnt_mountpoint);
+			if (mp && mp != root)
+				return guard_mount_dentry_probe(mp);
+		}
+	}
+	return 0;
 }
 
 /* ── W6-03: lsm/sb_pivotroot: block pivot_root involving guarded host paths ── */
@@ -3761,46 +4045,65 @@ int BPF_PROG(warden_guard_file_ioctl, struct file *file, unsigned int cmd,
 		if (sret < 0)
 			return sret;
 	} else if (cmd == WARDEN_FICLONERANGE) {
+		/* R43-T1-01: FICLONERANGE reads struct file_clone_range from user
+		 * memory again in copy_from_user() AFTER lsm/file_ioctl (double-fetch
+		 * TOCTOU). Fail closed unconditionally while armed (non-agent). */
+		__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+		__u32 agent_tgid = agent_self_tgid();
+		if (enforce_armed() && (agent_tgid == 0 || self_tgid != agent_tgid))
+			return -EPERM;
 		/* struct file_clone_range { __s64 src_fd; ... } */
 		__s64 src_fd = -1;
 		if (bpf_probe_read_user(&src_fd, sizeof(src_fd),
-					(const void *)(unsigned long)arg) == 0) {
-			int sret = guard_fd_inode((int)src_fd, WARDEN_INTENT_READ,
-						  WARDEN_ACCESS_SETATTR, 0);
-			if (sret < 0)
-				return sret;
-		}
+					(const void *)(unsigned long)arg) != 0)
+			return enforce_armed() ? -EPERM : 0;
+		int sret = guard_fd_inode((int)src_fd, WARDEN_INTENT_READ,
+					  WARDEN_ACCESS_SETATTR, 0);
+		if (sret < 0)
+			return sret;
 	} else if (cmd == WARDEN_FIDEDUPERANGE) {
+		/* R43-T1-01: FIDEDUPERANGE is subject to the same user-pointer
+		 * double-fetch TOCTOU before copy_from_user(). Fail closed while armed. */
+		__u32 self_tgid = (__u32)(bpf_get_current_pid_tgid() >> 32);
+		__u32 agent_tgid = agent_self_tgid();
+		if (enforce_armed() && (agent_tgid == 0 || self_tgid != agent_tgid))
+			return -EPERM;
 		int sret = guard_inode(inode, WARDEN_INTENT_READ,
 				       WARDEN_ACCESS_SETATTR);
 		if (sret < 0)
 			return sret;
 		struct warden_dedupe_range_hdr hdr = {};
 		if (bpf_probe_read_user(&hdr, sizeof(hdr),
-					(const void *)(unsigned long)arg) == 0) {
-			__u32 count = (__u32)hdr.dest_count;
-			if (count > WARDEN_DEDUPE_MAX_SCAN) {
-				/* The kernel rejects >PAGE_SIZE requests itself; on
-				 * a >4KiB-page host, fail closed while armed rather
-				 * than skip destinations we cannot scan. */
-				if (enforce_armed())
-					return -EPERM;
-				count = WARDEN_DEDUPE_MAX_SCAN;
-			}
+					(const void *)(unsigned long)arg) != 0)
+			return enforce_armed() ? -EPERM : 0;
+		__u32 count = (__u32)hdr.dest_count;
+		if (count > WARDEN_DEDUPE_MAX_SCAN) {
+			/* The kernel rejects >PAGE_SIZE requests itself; on
+			 * a >4KiB-page host, fail closed while armed rather
+			 * than skip destinations we cannot scan. */
+			if (enforce_armed())
+				return -EPERM;
+			count = WARDEN_DEDUPE_MAX_SCAN;
+		}
 #pragma clang loop unroll(disable)
-			for (__u32 i = 0; i < count; i++) {
-				__s64 dest_fd = -1;
-				const void *p =
-					(const void *)((unsigned long)arg +
-					WARDEN_DEDUPE_HDR_LEN +
-					(unsigned long)i * WARDEN_DEDUPE_INFO_LEN);
-				if (bpf_probe_read_user(&dest_fd, sizeof(dest_fd), p) < 0)
-					break;
-				int dret = guard_fd_inode((int)dest_fd, WARDEN_INTENT_WRITE,
-							  WARDEN_ACCESS_SETATTR, i);
-				if (dret < 0)
-					return dret;
-			}
+		for (__u32 i = 0; i < count; i++) {
+			__s64 dest_fd = -1;
+			const void *p =
+				(const void *)((unsigned long)arg +
+				WARDEN_DEDUPE_HDR_LEN +
+				(unsigned long)i * WARDEN_DEDUPE_INFO_LEN);
+			if (bpf_probe_read_user(&dest_fd, sizeof(dest_fd), p) < 0)
+				return enforce_armed() ? -EPERM : 0;
+			/* The per-destination loop runs up to 127 times; the
+			 * 5.15 verifier re-walks this callee per iteration.
+			 * Keep the policy/deny decision exact but skip the
+			 * ACCESS event here (the source file's guard above
+			 * still emits it) so the program stays inside the
+			 * 1M processed-insn budget on old kernels. */
+			int dret = guard_fd_inode((int)dest_fd, WARDEN_INTENT_WRITE,
+						  WARDEN_ACCESS_SETATTR | WARDEN_ACCESS_NO_EMIT, i);
+			if (dret < 0)
+				return dret;
 		}
 	}
 	return 0;
@@ -4011,6 +4314,25 @@ struct {
 	__uint(map_flags, BPF_F_NO_PREALLOC);
 } egress_lpm_v6 SEC(".maps");
 
+/* R30-T1-01: Exact-match covering-prefix companion hash maps for egress_lpm_v4/v6.
+ * Linux BPF_MAP_TYPE_LPM_TRIE lookup ignores key->prefixlen, so fallback walks
+ * must query exact (cgroup_be, prefixlen, masked_addr) keys here. */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, WARDEN_EGRESS_LPM_MAX);
+	__type(key, struct warden_lpm_v4_key);
+	__type(value, struct warden_lpm_rule);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+} egress_cov_v4 SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, WARDEN_EGRESS_LPM_MAX);
+	__type(key, struct warden_lpm_v6_key);
+	__type(value, struct warden_lpm_rule);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+} egress_cov_v6 SEC(".maps");
+
 /* Phase 2 V3: Socket-cookie -> process identity correlation map & dedicated
  * wire-metadata ring buffer (isolated from host `events` ring). */
 struct {
@@ -4031,6 +4353,23 @@ struct {
 	__type(key, __u32);
 	__type(value, __u64);
 } wire_meta_stats SEC(".maps");
+
+/* Canonical per-CPU scratch tuple for the cgroup_skb/egress phase helpers.
+ * The packet-parse branches write one tuple; every later noinline phase
+ * reloads it, so the verifier enters the expensive LPM walk from a single
+ * canonical scalar state instead of re-verifying it per parse branch. */
+struct egress_pkt_scratch_val {
+	__u64 addr_lo;
+	__u64 addr_hi;
+	__u64 meta;
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct egress_pkt_scratch_val);
+} egress_pkt_scratch SEC(".maps");
 
 /* Bounded LRU table correlating outbound DNS questions `(cgroup, client_port,
  * server_addr, txid)` to inbound DNS responses so unsolicited UDP/53 spoofs
@@ -4118,15 +4457,50 @@ static __always_inline void sock_proc_record(struct bpf_sock_addr *ctx)
 	wire_count(WARDEN_WIRE_STAT_SOCK_UPD);
 }
 
-static __always_inline void wire_tap_inspect_skb(struct __sk_buff *skb,
-						 bool is_ingress,
-						 __u32 family,
-						 __u32 proto,
-						 const __u8 *peer_addr,
-						 __u16 sport_be,
-						 __u16 dport_be,
-						 __u32 l4_off)
+/* Packet/wire metadata is packed into one scalar so noinline helpers never
+ * receive stack, PTR_TO_BTF_ID or ctx-derived pointer arguments. Linux
+ * 5.14/5.15 verifiers do not preserve those types across BPF-to-BPF calls. */
+static __always_inline __u64 wire_pkt_meta_pack(bool is_ingress, __u32 family,
+						__u32 proto, __u32 l4_off,
+						__u16 sport_be, __u16 dport_be,
+						bool ext_overflow)
 {
+	return ((__u64)(is_ingress ? 1u : 0u)) |
+	       (((__u64)(family & 0x0Fu)) << 1) |
+	       (((__u64)(proto & 0xFFu)) << 5) |
+	       (((__u64)(l4_off & 0xFFFFu)) << 13) |
+	       (((__u64)sport_be) << 29) |
+	       (((__u64)dport_be) << 45) |
+	       (((__u64)(ext_overflow ? 1u : 0u)) << 61);
+}
+
+static __always_inline __u64 wire_pkt_addr_lo(const __u8 *addr)
+{
+	__u64 v = 0;
+	__builtin_memcpy(&v, addr, 8);
+	return v;
+}
+
+static __always_inline __u64 wire_pkt_addr_hi(const __u8 *addr)
+{
+	__u64 v = 0;
+	__builtin_memcpy(&v, addr + 8, 8);
+	return v;
+}
+
+static __attribute__((noinline)) void
+wire_tap_inspect_skb(struct __sk_buff *skb, __u64 addr_lo, __u64 addr_hi,
+		     __u64 meta)
+{
+	bool is_ingress = (meta & 1u) != 0;
+	__u32 family = (__u32)((meta >> 1) & 0x0Fu);
+	__u32 proto = (__u32)((meta >> 5) & 0xFFu);
+	__u32 l4_off = (__u32)((meta >> 13) & 0xFFFFu);
+	__u16 sport_be = (__u16)((meta >> 29) & 0xFFFFu);
+	__u16 dport_be = (__u16)((meta >> 45) & 0xFFFFu);
+	__u8 peer_addr[16] = {};
+	__builtin_memcpy(peer_addr, &addr_lo, 8);
+	__builtin_memcpy(peer_addr + 8, &addr_hi, 8);
 	if (!wire_tap_enabled())
 		return;
 	if (proto != IPPROTO_TCP && proto != IPPROTO_UDP)
@@ -4428,169 +4802,275 @@ static __always_inline bool addr_is_loopback(__u32 family, const void *addr)
 	return false;
 }
 
-static __always_inline struct warden_lpm_rule *
-egress_lpm_probe_v4(__u64 cgid, const void *addr4, __u32 protocol,
-		    __u16 port_be, __u64 now_ns)
+#define EGRESS_LPM_RESULT_NONE           0u
+#define EGRESS_LPM_RESULT_ALLOW          1u
+#define EGRESS_LPM_RESULT_ALLOW_LIFELINE 2u
+#define EGRESS_LPM_RESULT_DENY_ENFORCE   3u
+#define EGRESS_LPM_RESULT_DENY_SHADOW    4u
+static __always_inline void lpm_unpack_addr16(__u64 addr_lo, __u64 addr_hi, __u8 out[16])
 {
+	__builtin_memcpy(out, &addr_lo, 8);
+	__builtin_memcpy(out + 8, &addr_hi, 8);
+}
+static __always_inline __u32 lpm_o32(__u32 x)
+{
+	asm volatile("" : "+r"(x));
+	return x;
+}
+
+static __always_inline __u64 lpm_o64(__u64 x)
+{
+	asm volatile("" : "+r"(x));
+	return x;
+}
+
+static __always_inline __u32 lpm_nz32(__u32 x)
+{
+	__u64 v = x;
+	return (__u32)((v + 0xFFFFFFFFULL) >> 32);
+}
+
+static __always_inline __u32 lpm_nz64(__u64 x)
+{
+	__u64 v = lpm_o64(x);
+	__u64 n = lpm_o64(0ULL - v);
+	return lpm_o32((__u32)((v | n) >> 63));
+}
+
+static __always_inline __u32 lpm_ge64(__u64 a, __u64 b)
+{
+	__u64 aa = lpm_o64(a);
+	__u64 bb = lpm_o64(b);
+	__u64 d = lpm_o64(aa - bb);
+	__u64 borrow = (~aa & bb) | (~(aa ^ bb) & d);
+	return lpm_o32((__u32)(lpm_o64(borrow) >> 63) ^ 1u);
+}
+
+/* R12-H-02: ext_overflow sets the packed query ext bit; a wildcard DENY
+ * rule only becomes a wildcard match (wm) when that bit is set and the rule
+ * has not expired. Evaluate one LPM rule against the query, branchless.
+ * State/pre-result bit layout:
+ *   0 normal deny match    1 deny pkt_enforce nz
+ *   2 wildcard deny match  3 deny pkt_enforce nz
+ *   4 allow match          5 allow generation == 0xffffffff
+ * Query packing in q: protocol[7:0], port[23:8], pzero bit24, qzero bit25, ext bit26.
+ */
+static __attribute__((noinline)) __u32
+egress_rule_eval(__u64 exp, __u64 now_ns, __u32 w16, __u64 deny_gen,
+		 __u32 q)
+{
+	__u32 den = lpm_nz32((__u32)deny_gen);
+	__u32 pkt = lpm_nz32(w16 >> 24);
+	__u32 lift = (__u32)(((__u64)(__u32)(deny_gen >> 32) + 1ULL) >> 32);
+	/* lpm_ge64(a, b) is unsigned a >= b; exp - 1 wraps to UINT64_MAX
+	 * when exp == 0, so this is (exp == 0) || (now_ns < exp). */
+	__u32 not_exp = lpm_ge64(lpm_o64(exp - 1ULL), now_ns);
+	__u32 rport = w16 & 0xFFFFu;
+	__u32 rproto = (w16 >> 16) & 0xFFu;
+	__u32 protocol = q & 0xFFu;
+	__u32 port = (q >> 8) & 0xFFFFu;
+	__u32 qflags = q >> 24;
+	__u32 pzero = qflags & 1u;
+	__u32 qzero = (qflags >> 1) & 1u;
+	__u32 ext = (qflags >> 2) & 1u;
+	__u32 pbad = lpm_nz32(rproto * (rproto ^ protocol)) &
+		     ((den & pzero) ^ 1u);
+	__u32 qbad = lpm_nz32(rport * (rport ^ port)) &
+		     ((den & qzero) ^ 1u);
+	__u32 ok = not_exp & ((pbad | qbad) ^ 1u);
+	__u32 dm = lpm_o32(ok & den);
+	__u32 am = lpm_o32(ok & (den ^ 1u));
+	__u32 wm = lpm_o32(ext & den & not_exp);
+	return dm | (wm << 2) | (am << 4) | (pkt * 0xAu) | (lift << 5);
+}
+
+/* Match bits are 0/2/4 (normal deny, wildcard deny, allow); each has
+ * a paired metadata bit at match_bit + 1 (pkt_enforce, pkt_enforce,
+ * allow lifeline). Only the first rule in a category may set its metadata. */
+static __always_inline __u32 egress_state_update(__u32 state, __u32 r)
+{
+	__u32 fresh = r & ~state & 0x15u;
+	state |= fresh | (r & ((fresh & 0x15u) << 1));
+	return state;
+}
+
+/* R30-T1-01 / R42-T1-01: Bounded direct LPM-trie scan from the full
+ * coverage prefix down to /0. Each longer-prefix lookup returns only rules
+ * that cover the query; stopping on NULL is safe because no shorter stored
+ * prefix can match when the current prefix has no entry. Malformed, expired,
+ * or mismatched rules are evaluated safely by the noinline scalar helper.
+ * State tracks first-match metadata per category under deny-wins. */
+static __attribute__((noinline)) __u32
+egress_lpm_probe_v4(__u64 cgid, __u32 addr, __u64 proto_ext, __u64 now_ns)
+{
+	__u32 pp = (__u32)proto_ext;
+	__u32 protocol = pp >> 16;
+	__u32 port = pp & 0xFFFFu;
+	__u32 q = protocol | (port << 8) |
+		  ((lpm_nz32(protocol) ^ 1u) << 24) |
+		  ((lpm_nz32(port) ^ 1u) << 25) |
+		  (((__u32)(proto_ext >> 32) & 1u) << 26);
 	struct warden_lpm_v4_key k = {};
-	k.prefixlen = 96; /* 64 cgroup bits + 32 IPv4 bits */
 	__be64 cgid_be = bpf_cpu_to_be64(cgid);
 	__builtin_memcpy(k.data.cgroup_be, &cgid_be, 8);
-	__builtin_memcpy(k.data.addr, addr4, 4);
-	struct warden_lpm_rule *r = bpf_map_lookup_elem(&egress_lpm_v4, &k);
-	if (lpm_rule_matches(r, protocol, port_be, now_ns))
-		return r;
-	/* RASA-003 / RASA-010: If a /32 timed or port-scoped entry did not match
-	 * (expired or different port/proto), re-probe <= /31 covering CIDR rules
-	 * so narrower entries can never shadow broader permanent DENYs/ALLOWs. */
-	if (r) {
-		k.prefixlen = 95;
-		struct warden_lpm_rule *rcov = bpf_map_lookup_elem(&egress_lpm_v4, &k);
-		if (lpm_rule_matches(rcov, protocol, port_be, now_ns))
-			return rcov;
+	__builtin_memcpy(k.data.addr, &addr, 4);
+	__u32 state = 0;
+#pragma clang loop unroll(disable)
+	for (int idx = 0; idx < 33; idx++) {
+		k.prefixlen = 96u - (__u32)idx;
+		struct warden_lpm_rule *r = bpf_map_lookup_elem(&egress_lpm_v4, &k);
+		if (!r)
+			break;
+		__u64 dg = 0;
+		__builtin_memcpy(&dg, &r->deny, 4);
+		__builtin_memcpy((__u8 *)&dg + 4, &r->generation, 4);
+		__u32 w16 = 0;
+		__builtin_memcpy(&w16, &r->port, 2);
+		__builtin_memcpy((__u8 *)&w16 + 2, &r->proto, 1);
+		__builtin_memcpy((__u8 *)&w16 + 3, &r->pkt_enforce, 1);
+		__u32 e = egress_rule_eval(r->expires_ns, now_ns, w16, dg, q);
+		state = egress_state_update(state, e);
 	}
-	return NULL;
+	return state;
 }
 
-static __always_inline struct warden_lpm_rule *
-egress_lpm_probe_v6(__u64 cgid, const void *addr6, __u32 protocol,
-		    __u16 port_be, __u64 now_ns)
+/* R30-T1-01 / R42-T1-01: IPv6 counterpart of the bounded direct LPM-trie
+ * scan; see egress_lpm_probe_v4. */
+static __attribute__((noinline)) __u32
+egress_lpm_probe_v6(__u64 cgid, __u64 addr_lo, __u64 addr_hi,
+		    __u64 proto_ext, __u64 now_ns)
 {
+	__u32 pp = (__u32)proto_ext;
+	__u32 protocol = pp >> 16;
+	__u32 port = pp & 0xFFFFu;
+	__u32 q = protocol | (port << 8) |
+		  ((lpm_nz32(protocol) ^ 1u) << 24) |
+		  ((lpm_nz32(port) ^ 1u) << 25) |
+		  (((__u32)(proto_ext >> 32) & 1u) << 26);
 	struct warden_lpm_v6_key k = {};
-	k.prefixlen = 192; /* 64 cgroup bits + 128 IPv6 bits */
 	__be64 cgid_be = bpf_cpu_to_be64(cgid);
 	__builtin_memcpy(k.data.cgroup_be, &cgid_be, 8);
-	__builtin_memcpy(k.data.addr, addr6, 16);
-	struct warden_lpm_rule *r = bpf_map_lookup_elem(&egress_lpm_v6, &k);
-	if (lpm_rule_matches(r, protocol, port_be, now_ns))
-		return r;
-	if (r) {
-		k.prefixlen = 191;
-		struct warden_lpm_rule *rcov = bpf_map_lookup_elem(&egress_lpm_v6, &k);
-		if (lpm_rule_matches(rcov, protocol, port_be, now_ns))
-			return rcov;
+	lpm_unpack_addr16(addr_lo, addr_hi, k.data.addr);
+	__u32 state = 0;
+#pragma clang loop unroll(disable)
+	for (int idx = 0; idx < 129; idx++) {
+		k.prefixlen = 192u - (__u32)idx;
+		struct warden_lpm_rule *r = bpf_map_lookup_elem(&egress_lpm_v6, &k);
+		if (!r)
+			break;
+		__u64 dg = 0;
+		__builtin_memcpy(&dg, &r->deny, 4);
+		__builtin_memcpy((__u8 *)&dg + 4, &r->generation, 4);
+		__u32 w16 = 0;
+		__builtin_memcpy(&w16, &r->port, 2);
+		__builtin_memcpy((__u8 *)&w16 + 2, &r->proto, 1);
+		__builtin_memcpy((__u8 *)&w16 + 3, &r->pkt_enforce, 1);
+		__u32 e = egress_rule_eval(r->expires_ns, now_ns, w16, dg, q);
+		state = egress_state_update(state, e);
 	}
-	return NULL;
+	return state;
 }
 
-/* RASA-086: Check leaf cgroup, bounded ancestor hierarchy (deepest child to
- * top slice via level 7..1), and finally wildcard cgid=0. Split between
- * task-context (`cgroup/sock_addr`) and skb-context (`cgroup_skb/egress`) so
- * the BPF verifier never sees disallowed helper references across prog types. */
-static __always_inline struct warden_lpm_rule *
-egress_lpm_lookup_v4(__u64 cgid, const void *addr4, __u32 protocol,
-		     __u16 port_be, __u64 now_ns)
+static __always_inline __u32 egress_state_merge(__u32 dst, __u32 src)
 {
-	if (cgid != 0) {
-		struct warden_lpm_rule *r =
-			egress_lpm_probe_v4(cgid, addr4, protocol, port_be, now_ns);
-		if (r)
-			return r;
-#pragma unroll
-		for (int lvl = 7; lvl >= 1; lvl--) {
-			__u64 anc = bpf_get_current_ancestor_cgroup_id(lvl);
-			if (anc != 0 && anc != cgid) {
-				struct warden_lpm_rule *ra =
-					egress_lpm_probe_v4(anc, addr4, protocol, port_be, now_ns);
-				if (ra)
-					return ra;
-			}
-		}
-	}
-	return egress_lpm_probe_v4(0, addr4, protocol, port_be, now_ns);
+	__u32 fresh = src & ~dst & 0x15u;
+	dst |= fresh | (src & ((fresh & 0x15u) << 1));
+	return dst;
 }
 
-static __always_inline struct warden_lpm_rule *
-egress_lpm_lookup_v6(__u64 cgid, const void *addr6, __u32 protocol,
-		     __u16 port_be, __u64 now_ns)
+static __always_inline __u32 egress_state_result(__u32 st)
 {
-	if (cgid != 0) {
-		struct warden_lpm_rule *r =
-			egress_lpm_probe_v6(cgid, addr6, protocol, port_be, now_ns);
-		if (r)
-			return r;
-#pragma unroll
-		for (int lvl = 7; lvl >= 1; lvl--) {
-			__u64 anc = bpf_get_current_ancestor_cgroup_id(lvl);
-			if (anc != 0 && anc != cgid) {
-				struct warden_lpm_rule *ra =
-					egress_lpm_probe_v6(anc, addr6, protocol, port_be, now_ns);
-				if (ra)
-					return ra;
-			}
-		}
-	}
-	return egress_lpm_probe_v6(0, addr6, protocol, port_be, now_ns);
+	if (st & 1u)
+		return 4u - ((st >> 1) & 1u);
+	if (st & 4u)
+		return 4u - ((st >> 3) & 1u);
+	if (st & 16u)
+		return 1u + ((st >> 5) & 1u);
+	return 0u;
 }
 
-static __always_inline struct warden_lpm_rule *
-egress_skb_lpm_lookup_v4(struct __sk_buff *skb, const void *addr4,
-			 __u64 proto_port, __u64 now_ns, __u32 ext_overflow)
+static __attribute__((noinline)) __u32
+egress_lpm_lookup_v4(__u64 cgid, __u32 addr, __u64 proto_ext, __u64 now_ns)
+{
+	__u32 st = 0;
+#pragma clang loop unroll(disable)
+	for (int idx = 0; idx < 9; idx++) {
+		__u64 id;
+		if (idx == 0) id = cgid;
+		else if (idx == 8) id = 0;
+		else id = bpf_get_current_ancestor_cgroup_id(8u - (__u32)idx);
+		if (idx == 0 && id == 0) continue;
+		if (idx != 0 && idx != 8 && (cgid == 0 || id == 0 || id == cgid)) continue;
+		st = egress_state_merge(st,
+			egress_lpm_probe_v4(id, addr, proto_ext, now_ns));
+	}
+	return egress_state_result(st);
+}
+
+static __attribute__((noinline)) __u32
+egress_lpm_lookup_v6(__u64 cgid, __u64 addr_lo, __u64 addr_hi,
+		     __u64 proto_ext, __u64 now_ns)
+{
+	__u32 st = 0;
+#pragma clang loop unroll(disable)
+	for (int idx = 0; idx < 9; idx++) {
+		__u64 id;
+		if (idx == 0) id = cgid;
+		else if (idx == 8) id = 0;
+		else id = bpf_get_current_ancestor_cgroup_id(8u - (__u32)idx);
+		if (idx == 0 && id == 0) continue;
+		if (idx != 0 && idx != 8 && (cgid == 0 || id == 0 || id == cgid)) continue;
+		st = egress_state_merge(st,
+			egress_lpm_probe_v6(id, addr_lo, addr_hi, proto_ext, now_ns));
+	}
+	return egress_state_result(st);
+}
+
+/* R17-T1-02: Walk leaf cgroup -> ancestors level 7..1 -> global cgroup 0,
+ * merging state with deny-wins ordering. Keep scanning after leaf ALLOW so
+ * an ancestor DENY or ext_overflow wildcard DENY cannot be bypassed; no
+ * redundant TCP/UDP probes are needed because ext_overflow is carried in
+ * the packed query/rule evaluation. */
+static __attribute__((noinline)) __u32
+egress_skb_lpm_lookup_v4(struct __sk_buff *skb, __u32 addr,
+			 __u64 proto_ext, __u64 now_ns)
 {
 	__u64 cgid = bpf_skb_cgroup_id(skb);
-	__u32 protocol = (__u32)(proto_port >> 16);
-	__u16 port_be = (__u16)(proto_port & 0xFFFFu);
-	struct warden_lpm_rule *r;
-	if (cgid != 0) {
-		r = egress_lpm_probe_v4(cgid, addr4, protocol, port_be, now_ns);
-		if (r)
-			return r;
+	__u32 st = 0;
 #pragma clang loop unroll(disable)
-		for (int lvl = 7; lvl >= 1; lvl--) {
-			__u64 anc = bpf_skb_ancestor_cgroup_id(skb, lvl);
-			if (anc != 0 && anc != cgid) {
-				r = egress_lpm_probe_v4(anc, addr4, protocol, port_be, now_ns);
-				if (r)
-					return r;
-			}
-		}
+	for (int idx = 0; idx < 9; idx++) {
+		__u64 anc;
+		if (idx == 0) anc = cgid;
+		else if (idx == 8) anc = 0;
+		else anc = bpf_skb_ancestor_cgroup_id(skb, 8u - (__u32)idx);
+		if (idx == 0 && anc == 0) continue;
+		if (idx != 0 && idx != 8 && (cgid == 0 || anc == 0 || anc == cgid)) continue;
+		st = egress_state_merge(st,
+			egress_lpm_probe_v4(anc, addr, proto_ext, now_ns));
 	}
-	r = egress_lpm_probe_v4(0, addr4, protocol, port_be, now_ns);
-	if ((!r || r->deny == 0) && ext_overflow) {
-		r = egress_lpm_probe_v4(cgid, addr4, IPPROTO_TCP, 0, now_ns);
-		if (!r || r->deny == 0)
-			r = egress_lpm_probe_v4(0, addr4, IPPROTO_TCP, 0, now_ns);
-		if (!r || r->deny == 0)
-			r = egress_lpm_probe_v4(cgid, addr4, IPPROTO_UDP, 0, now_ns);
-		if (!r || r->deny == 0)
-			r = egress_lpm_probe_v4(0, addr4, IPPROTO_UDP, 0, now_ns);
-	}
-	return r;
+	return egress_state_result(st);
 }
 
-static __always_inline struct warden_lpm_rule *
-egress_skb_lpm_lookup_v6(struct __sk_buff *skb, const void *addr6,
-			 __u64 proto_port, __u64 now_ns, __u32 ext_overflow)
+/* R17-T1-02: IPv6 counterpart of the ancestor walk; see
+ * egress_skb_lpm_lookup_v4. */
+static __attribute__((noinline)) __u32
+egress_skb_lpm_lookup_v6(struct __sk_buff *skb, __u64 addr_lo,
+			 __u64 addr_hi, __u64 proto_ext, __u64 now_ns)
 {
 	__u64 cgid = bpf_skb_cgroup_id(skb);
-	__u32 protocol = (__u32)(proto_port >> 16);
-	__u16 port_be = (__u16)(proto_port & 0xFFFFu);
-	struct warden_lpm_rule *r;
-	if (cgid != 0) {
-		r = egress_lpm_probe_v6(cgid, addr6, protocol, port_be, now_ns);
-		if (r)
-			return r;
+	__u32 st = 0;
 #pragma clang loop unroll(disable)
-		for (int lvl = 7; lvl >= 1; lvl--) {
-			__u64 anc = bpf_skb_ancestor_cgroup_id(skb, lvl);
-			if (anc != 0 && anc != cgid) {
-				r = egress_lpm_probe_v6(anc, addr6, protocol, port_be, now_ns);
-				if (r)
-					return r;
-			}
-		}
+	for (int idx = 0; idx < 9; idx++) {
+		__u64 anc;
+		if (idx == 0) anc = cgid;
+		else if (idx == 8) anc = 0;
+		else anc = bpf_skb_ancestor_cgroup_id(skb, 8u - (__u32)idx);
+		if (idx == 0 && anc == 0) continue;
+		if (idx != 0 && idx != 8 && (cgid == 0 || anc == 0 || anc == cgid)) continue;
+		st = egress_state_merge(st,
+			egress_lpm_probe_v6(anc, addr_lo, addr_hi, proto_ext, now_ns));
 	}
-	r = egress_lpm_probe_v6(0, addr6, protocol, port_be, now_ns);
-	if ((!r || r->deny == 0) && ext_overflow) {
-		r = egress_lpm_probe_v6(cgid, addr6, IPPROTO_TCP, 0, now_ns);
-		if (!r || r->deny == 0)
-			r = egress_lpm_probe_v6(0, addr6, IPPROTO_TCP, 0, now_ns);
-		if (!r || r->deny == 0)
-			r = egress_lpm_probe_v6(cgid, addr6, IPPROTO_UDP, 0, now_ns);
-		if (!r || r->deny == 0)
-			r = egress_lpm_probe_v6(0, addr6, IPPROTO_UDP, 0, now_ns);
-	}
-	return r;
+	return egress_state_result(st);
 }
 
 static __always_inline int egress_apply_deny_gate(bool for_packet)
@@ -4675,11 +5155,19 @@ static __always_inline int egress_decide(__u32 family, __u32 protocol,
 
 	__u64 cgid = bpf_get_current_cgroup_id();
 	__u64 now_ns = bpf_ktime_get_ns();
-	struct warden_lpm_rule *lpm = NULL;
-	if (family == AF_INET)
-		lpm = egress_lpm_lookup_v4(cgid, addr, eff_proto, (__u16)port, now_ns);
-	else if (family == AF_INET6)
-		lpm = egress_lpm_lookup_v6(cgid, addr, eff_proto, (__u16)port, now_ns);
+	__u32 lpm = EGRESS_LPM_RESULT_NONE;
+	__u32 proto_port = ((eff_proto & 0xFFu) << 16) | (__u32)(__u16)port;
+	if (family == AF_INET) {
+		__u32 a4 = 0;
+		__builtin_memcpy(&a4, addr, 4);
+		lpm = egress_lpm_lookup_v4(cgid, a4, proto_port, now_ns);
+	} else if (family == AF_INET6) {
+		__u64 a_lo = 0;
+		__u64 a_hi = 0;
+		__builtin_memcpy(&a_lo, addr, 8);
+		__builtin_memcpy(&a_hi, (const __u8 *)addr + 8, 8);
+		lpm = egress_lpm_lookup_v6(cgid, a_lo, a_hi, proto_port, now_ns);
+	}
 
 	/* RASA-098 / RASA-104: Fail-closed host containment latch checked AFTER
 	 * exact-tuple lifelines, allowing only loopback or explicit extra_cidrs
@@ -4690,17 +5178,18 @@ static __always_inline int egress_decide(__u32 family, __u32 protocol,
 			egress_count(WARDEN_EGRESS_HIT_ALLOW);
 			return 1;
 		}
-		if (lpm && lpm->deny == 0 && lpm->generation == 0xFFFFFFFFu) {
+		if (lpm == EGRESS_LPM_RESULT_ALLOW_LIFELINE) {
 			egress_count(WARDEN_EGRESS_HIT_ALLOW);
 			return 1;
 		}
 		return egress_apply_deny_gate(false);
 	}
 
-	if (!lpm)
+	if (lpm == EGRESS_LPM_RESULT_NONE)
 		return 1; /* no policy for this destination: allow */
 
-	if (lpm->deny == 0) {
+	if (lpm == EGRESS_LPM_RESULT_ALLOW ||
+	    lpm == EGRESS_LPM_RESULT_ALLOW_LIFELINE) {
 		egress_count(WARDEN_EGRESS_HIT_ALLOW);
 		return 1;
 	}
@@ -4828,9 +5317,20 @@ int warden_egress_sendmsg6(struct bpf_sock_addr *ctx)
 	__u8 daddr[WARDEN_ADDR_LEN] = {};
 	__u32 ip6[4] = { ctx->user_ip6[0], ctx->user_ip6[1], ctx->user_ip6[2], ctx->user_ip6[3] };
 	__builtin_memcpy(daddr, ip6, 16);
-	/* W8-HI-15: see sendmsg4 above: UDP datagrams only for CONNECT telemetry. */
-	if (ctx->type == SOCK_DGRAM && ctx->protocol == IPPROTO_UDP)
-		emit_udp_sendmsg_telemetry(AF_INET6, bpf_ntohs((__u16)ctx->user_port), daddr);
+	/* W8-HI-15 / R34-T1-01: UDP datagrams only for CONNECT telemetry, and
+	 * canonicalize IPv4-mapped IPv6 (`::ffff:0:0/96`) to AF_INET before
+	 * emitting telemetry / updating `udp_send_dedup` to match `egress_decide_v6`. */
+	if (ctx->type == SOCK_DGRAM && ctx->protocol == IPPROTO_UDP) {
+		if (daddr[0] == 0 && daddr[1] == 0 && daddr[2] == 0 && daddr[3] == 0 &&
+		    daddr[4] == 0 && daddr[5] == 0 && daddr[6] == 0 && daddr[7] == 0 &&
+		    daddr[8] == 0 && daddr[9] == 0 && daddr[10] == 0xff && daddr[11] == 0xff) {
+			__u8 daddr4[WARDEN_ADDR_LEN] = {};
+			__builtin_memcpy(daddr4, &daddr[12], 4);
+			emit_udp_sendmsg_telemetry(AF_INET, bpf_ntohs((__u16)ctx->user_port), daddr4);
+		} else {
+			emit_udp_sendmsg_telemetry(AF_INET6, bpf_ntohs((__u16)ctx->user_port), daddr);
+		}
+	}
 	return egress_decide_v6(ctx);
 }
 
@@ -4852,162 +5352,44 @@ int warden_egress_sendmsg6(struct bpf_sock_addr *ctx)
  * -> wire tap -> DNS pending -> exact policy -> LPM/containment. Telemetry and
  * DNS pending still run before an exact-policy drop, exactly as before. */
 
-struct warden_egress_pkt_state {
-	__u32 family;
-	__u32 proto;
-	__u32 l4_off;
-	__u16 sport_be;
-	__u16 dport_be;
-	__u8 ext_overflow;
-	__u8 _pad[3];
-	__u8 addr[16];
-};
-
-/* Per-CPU: the four phases run sequentially within one hook invocation on the
- * current CPU.  The scratch tuple is never shared across CPUs and is fully
- * re-initialized by the parse phase for every packet. */
-struct {
-	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
-	__uint(max_entries, 1);
-	__type(key, __u32);
-	__type(value, struct warden_egress_pkt_state);
-} egress_pkt_state_map SEC(".maps");
-
 /* Result codes for phase subprograms: 0=drop, 1=allow, 2=continue. */
 #define EGRESS_PKT_DROP 0
 #define EGRESS_PKT_ALLOW 1
 #define EGRESS_PKT_CONTINUE 2
 
-static __attribute__((noinline)) int
-egress_pkt_parse(struct __sk_buff *skb, struct warden_egress_pkt_state *st)
+/* Verifier architecture: the hook parses the packet inline into scalars and
+ * passes only scalar arguments (plus ctx as arg0 where an skb helper is
+ * needed) to noinline observation, exact-policy and LPM subprograms. Linux
+ * 5.14/5.15 verifiers do not preserve stack or BTF pointer argument types
+ * across BPF-to-BPF calls, and Linux 6.1 exceeded its 1M processed-instruction
+ * budget when wire-tap inspection was inlined into warden_wire_ingress. */
+static __always_inline struct egress_pkt_scratch_val *
+egress_pkt_scratch_get(void)
 {
-	__u16 eth_proto = bpf_ntohs((__u16)skb->protocol);
-	__u32 family = 0;
-	__u32 proto = 0;
-	__u8 addr[16] = {};
-	__u16 sport_be = 0;
-	__u16 dport_be = 0;
-	__u32 l4_off = 0;
-	bool ext_overflow = false;
-
-	if (eth_proto == ETH_P_IP) {
-		struct iphdr iph = {};
-		if (bpf_skb_load_bytes(skb, 0, &iph, sizeof(iph)) < 0)
-			return EGRESS_PKT_ALLOW;
-		if (iph.ihl < 5)
-			return EGRESS_PKT_ALLOW;
-		l4_off = ((__u32)iph.ihl) * 4;
-		if (l4_off > 60)
-			return EGRESS_PKT_ALLOW;
-		family = AF_INET;
-		proto = (__u32)iph.protocol;
-		__builtin_memcpy(addr, &iph.daddr, 4);
-		/* SEC-05: Only parse L4 ports on initial fragments (frag_off == 0). */
-		bool is_non_initial_frag = (bpf_ntohs(iph.frag_off) & 0x1FFF) != 0;
-		if (is_non_initial_frag)
-			ext_overflow = true;
-		if (!is_non_initial_frag && (proto == IPPROTO_TCP || proto == IPPROTO_UDP)) {
-			if (bpf_skb_load_bytes(skb, l4_off, &sport_be, 2) < 0)
-				sport_be = 0;
-			if (bpf_skb_load_bytes(skb, l4_off + 2, &dport_be, 2) < 0)
-				dport_be = 0;
-		}
-	} else if (eth_proto == ETH_P_IPV6) {
-		struct ipv6hdr ip6h = {};
-		if (bpf_skb_load_bytes(skb, 0, &ip6h, sizeof(ip6h)) < 0)
-			return EGRESS_PKT_ALLOW;
-		l4_off = sizeof(ip6h);
-		proto = (__u32)ip6h.nexthdr;
-		bool is_non_initial_frag = false;
-		/* C-03 / SEC-05 / FINDING-004: Walk up to 8 IPv6 extension headers
-		 * (Hop-by-Hop, Routing, Fragment, DestOpts, AH), checking Fragment offset. */
-#pragma unroll
-		for (int ext_i = 0; ext_i < 8; ext_i++) {
-			if (proto == 0 || proto == 43 || proto == 60 ||
-			    proto == 135 || proto == 139 || proto == 140) {
-				__u8 eh[2] = {};
-				if (bpf_skb_load_bytes(skb, l4_off, eh, 2) < 0)
-					break;
-				proto = (__u32)eh[0];
-				l4_off += ((__u32)eh[1] + 1u) * 8u;
-			} else if (proto == 44) {
-				__u8 eh[4] = {};
-				if (bpf_skb_load_bytes(skb, l4_off, eh, 4) < 0)
-					break;
-				__u16 frag_field = (((__u16)eh[2]) << 8) | (__u16)eh[3];
-				if ((frag_field & 0xFFF8u) != 0)
-					is_non_initial_frag = true;
-				proto = (__u32)eh[0];
-				l4_off += 8u;
-			} else if (proto == 51) {
-				__u8 eh[2] = {};
-				if (bpf_skb_load_bytes(skb, l4_off, eh, 2) < 0)
-					break;
-				proto = (__u32)eh[0];
-				l4_off += ((__u32)eh[1] + 2u) * 4u;
-			} else {
-				break;
-			}
-		}
-		/* SEC-05 / FINDING-004 / WRD-04: If >8 extension headers or opaque
-		 * headers (ESP=50, Mobility=135, HIP=139, Shim6=140) remain unparsed,
-		 * mark ext_overflow and clear proto to 0 so both exact egress_policy
-		 * (probed for TCP and UDP below) and LPM rules still enforce fail-closed. */
-		if (proto == 0 || proto == 43 || proto == 44 || proto == 50 ||
-		    proto == 51 || proto == 60 || proto == 135 || proto == 139 || proto == 140) {
-			proto = 0;
-			ext_overflow = true;
-		}
-		__u8 raw6[16];
-		__builtin_memcpy(raw6, &ip6h.daddr, 16);
-		if (is_non_initial_frag)
-			ext_overflow = true;
-		if (!is_non_initial_frag && (proto == IPPROTO_TCP || proto == IPPROTO_UDP)) {
-			if (bpf_skb_load_bytes(skb, l4_off, &sport_be, 2) < 0)
-				sport_be = 0;
-			if (bpf_skb_load_bytes(skb, l4_off + 2, &dport_be, 2) < 0)
-				dport_be = 0;
-		}
-		if (raw6[0] == 0 && raw6[1] == 0 && raw6[2] == 0 && raw6[3] == 0 &&
-		    raw6[4] == 0 && raw6[5] == 0 && raw6[6] == 0 && raw6[7] == 0 &&
-		    raw6[8] == 0 && raw6[9] == 0 && raw6[10] == 0xff && raw6[11] == 0xff) {
-			family = AF_INET;
-			__builtin_memcpy(addr, &raw6[12], 4);
-		} else {
-			family = AF_INET6;
-			__builtin_memcpy(addr, raw6, 16);
-		}
-	} else {
-		/* MH-04: non-IPv4/IPv6 Ethernet frames (e.g. ARP, LLDP, custom EtherTypes)
-		 * cannot be parsed by the L3/L4 policy engine. Fail closed through the
-		 * shared packet deny gate when both egress-arm switches are set; stay
-		 * shadow-safe (pass) when unarmed. */
-		return egress_apply_deny_gate(true);
-	}
-
-	__builtin_memset(st, 0, sizeof(*st));
-	st->family = family;
-	st->proto = proto;
-	st->l4_off = l4_off;
-	st->sport_be = sport_be;
-	st->dport_be = dport_be;
-	st->ext_overflow = ext_overflow ? 1u : 0u;
-	__builtin_memcpy(st->addr, addr, 16);
-	return EGRESS_PKT_CONTINUE;
+	__u32 key = 0;
+	return bpf_map_lookup_elem(&egress_pkt_scratch, &key);
 }
 
 static __attribute__((noinline)) void
-egress_pkt_observe(struct __sk_buff *skb, const struct warden_egress_pkt_state *st)
+egress_pkt_observe(struct __sk_buff *skb)
 {
-	__u32 family = st->family;
-	__u32 proto = st->proto;
-	__u32 l4_off = st->l4_off;
-	__u16 sport_be = st->sport_be;
-	__u16 dport_be = st->dport_be;
+	struct egress_pkt_scratch_val *sc = egress_pkt_scratch_get();
+	if (!sc)
+		return;
+	__u64 addr_lo = sc->addr_lo;
+	__u64 addr_hi = sc->addr_hi;
+	__u64 meta = sc->meta;
+	__u32 family = (__u32)((meta >> 1) & 0x0Fu);
+	__u32 proto = (__u32)((meta >> 5) & 0xFFu);
+	__u32 l4_off = (__u32)((meta >> 13) & 0xFFFFu);
+	__u16 sport_be = (__u16)((meta >> 29) & 0xFFFFu);
+	__u16 dport_be = (__u16)((meta >> 45) & 0xFFFFu);
 	__u8 addr[16] = {};
-	__builtin_memcpy(addr, st->addr, 16);
+	__builtin_memcpy(addr, &addr_lo, 8);
+	__builtin_memcpy(addr + 8, &addr_hi, 8);
 
-	wire_tap_inspect_skb(skb, false, family, proto, addr, sport_be, dport_be, l4_off);
+	/* Egress meta bit0 is 0, so it can be forwarded unchanged. */
+	wire_tap_inspect_skb(skb, addr_lo, addr_hi, meta);
 
 	if (dport_be == bpf_htons(53) && wire_tap_enabled()) {
 		__u16 txid_be = 0;
@@ -5026,15 +5408,22 @@ egress_pkt_observe(struct __sk_buff *skb, const struct warden_egress_pkt_state *
 }
 
 static __attribute__((noinline)) int
-egress_pkt_exact(struct __sk_buff *skb, const struct warden_egress_pkt_state *st)
+egress_pkt_exact(struct __sk_buff *skb)
 {
 	(void)skb;
-	__u32 family = st->family;
-	__u32 proto = st->proto;
-	__u16 dport_be = st->dport_be;
+	struct egress_pkt_scratch_val *sc = egress_pkt_scratch_get();
+	if (!sc)
+		return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+	__u64 addr_lo = sc->addr_lo;
+	__u64 addr_hi = sc->addr_hi;
+	__u64 meta = sc->meta;
+	__u32 family = (__u32)((meta >> 1) & 0x0Fu);
+	__u32 proto = (__u32)((meta >> 5) & 0xFFu);
+	__u16 dport_be = (__u16)((meta >> 45) & 0xFFFFu);
+	bool ext_overflow = ((meta >> 61) & 1u) != 0;
 	__u8 addr[16] = {};
-	__builtin_memcpy(addr, st->addr, 16);
-	bool ext_overflow = st->ext_overflow != 0;
+	__builtin_memcpy(addr, &addr_lo, 8);
+	__builtin_memcpy(addr + 8, &addr_hi, 8);
 
 	struct warden_egress_key key = {};
 	key.family = family;
@@ -5047,12 +5436,18 @@ egress_pkt_exact(struct __sk_buff *skb, const struct warden_egress_pkt_state *st
 
 	struct warden_egress_rule *rule = NULL;
 	if (ext_overflow) {
-		/* FINDING-004: egress_policy keys always use protocol 6 (TCP) or 17 (UDP);
-		 * when >8 IPv6 extension headers obscure L4, fail-closed if either TCP or
-		 * UDP IP-level DENY exists for this destination. */
+		/* FINDING-004 / R12-M-01: egress_policy keys use protocol 6 (TCP), 17 (UDP),
+		 * or wildcard 0; when >8 IPv6 extension headers or fragments obscure L4,
+		 * fail-closed if any wildcard, TCP, or UDP IP-level DENY exists. */
 		key.port = 0;
-		key.protocol = IPPROTO_TCP;
+		key.protocol = 0;
 		rule = bpf_map_lookup_elem(&egress_policy, &key);
+		if (!rule || rule->deny == 0) {
+			key.protocol = IPPROTO_TCP;
+			struct warden_egress_rule *tcp_rule = bpf_map_lookup_elem(&egress_policy, &key);
+			if (tcp_rule && tcp_rule->deny != 0)
+				rule = tcp_rule;
+		}
 		if (!rule || rule->deny == 0) {
 			key.protocol = IPPROTO_UDP;
 			struct warden_egress_rule *udp_rule = bpf_map_lookup_elem(&egress_policy, &key);
@@ -5103,37 +5498,161 @@ egress_pkt_exact(struct __sk_buff *skb, const struct warden_egress_pkt_state *st
 }
 
 static __attribute__((noinline)) int
-egress_pkt_lpm(struct __sk_buff *skb, const struct warden_egress_pkt_state *st)
+egress_pkt_lpm(struct __sk_buff *skb)
 {
-	__u32 family = st->family;
-	__u32 proto = st->proto;
-	__u16 dport_be = st->dport_be;
+	struct egress_pkt_scratch_val *sc = egress_pkt_scratch_get();
+	if (!sc)
+		return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+	__u64 addr_lo = sc->addr_lo;
+	__u64 addr_hi = sc->addr_hi;
+	__u64 meta = sc->meta;
+	__u32 family = (__u32)((meta >> 1) & 0x0Fu);
+	__u32 proto = (__u32)((meta >> 5) & 0xFFu);
+	__u16 dport_be = (__u16)((meta >> 45) & 0xFFFFu);
+	__u32 ext_overflow = (__u32)((meta >> 61) & 1u);
 	__u8 addr[16] = {};
-	__builtin_memcpy(addr, st->addr, 16);
-	__u32 ext_overflow = st->ext_overflow != 0 ? 1u : 0u;
+	__builtin_memcpy(addr, &addr_lo, 8);
+	__builtin_memcpy(addr + 8, &addr_hi, 8);
 
 	__u64 now_ns = bpf_ktime_get_ns();
-	__u64 proto_port = (((__u64)proto) << 16) | (__u64)dport_be;
-	struct warden_lpm_rule *lpm = NULL;
+	__u32 proto_port = ((proto & 0xFFu) << 16) | (__u32)dport_be;
+	__u64 proto_ext = (((__u64)ext_overflow) << 32) | (__u64)proto_port;
+	__u32 lpm = EGRESS_LPM_RESULT_NONE;
 	if (family == AF_INET) {
-		lpm = egress_skb_lpm_lookup_v4(skb, addr, proto_port, now_ns, ext_overflow);
+		__u32 a4 = 0;
+		__builtin_memcpy(&a4, addr, 4);
+		lpm = egress_skb_lpm_lookup_v4(skb, a4, proto_ext, now_ns);
 	} else {
-		lpm = egress_skb_lpm_lookup_v6(skb, addr, proto_port, now_ns, ext_overflow);
+		lpm = egress_skb_lpm_lookup_v6(skb, addr_lo, addr_hi, proto_ext,
+					       now_ns);
 	}
 
 	if (egress_containment_armed()) {
 		if (addr_is_loopback(family, addr))
 			return EGRESS_PKT_ALLOW;
-		if (lpm && lpm->deny == 0 && lpm->generation == 0xFFFFFFFFu)
+		if (lpm == EGRESS_LPM_RESULT_ALLOW_LIFELINE)
 			return EGRESS_PKT_ALLOW;
 		return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
 	}
 
-	if (!lpm || lpm->deny == 0)
+	if (lpm == EGRESS_LPM_RESULT_DENY_SHADOW)
 		return EGRESS_PKT_ALLOW;
-	if (lpm->pkt_enforce == 0)
-		return EGRESS_PKT_ALLOW;
-	return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+	if (lpm == EGRESS_LPM_RESULT_DENY_ENFORCE)
+		return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+	return EGRESS_PKT_ALLOW;
+}
+
+/* Parse one IPv4/IPv6 packet into the canonical per-CPU scratch tuple. */
+static __attribute__((noinline)) int
+egress_pkt_parse(struct __sk_buff *skb)
+{
+	__u16 eth_proto = bpf_ntohs((__u16)skb->protocol);
+	__u32 family = 0;
+	__u32 proto = 0;
+	__u8 addr[16] = {};
+	__u16 sport_be = 0;
+	__u16 dport_be = 0;
+	__u32 l4_off = 0;
+	bool ext_overflow = false;
+
+	if (eth_proto == ETH_P_IP) {
+		struct iphdr iph = {};
+		if (bpf_skb_load_bytes(skb, 0, &iph, sizeof(iph)) < 0)
+			return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+		if (iph.ihl < 5)
+			return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+		l4_off = ((__u32)iph.ihl) * 4;
+		if (l4_off > 60)
+			return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+		family = AF_INET;
+		proto = (__u32)iph.protocol;
+		__builtin_memcpy(addr, &iph.daddr, 4);
+		/* SEC-05: Only parse L4 ports on initial fragments (frag_off == 0). */
+		bool is_non_initial_frag = (bpf_ntohs(iph.frag_off) & 0x1FFF) != 0;
+		if (is_non_initial_frag)
+			ext_overflow = true;
+		if (!is_non_initial_frag && (proto == IPPROTO_TCP || proto == IPPROTO_UDP)) {
+			if (bpf_skb_load_bytes(skb, l4_off, &sport_be, 2) < 0 ||
+			    bpf_skb_load_bytes(skb, l4_off + 2, &dport_be, 2) < 0)
+				return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+		}
+	} else if (eth_proto == ETH_P_IPV6) {
+		struct ipv6hdr ip6h = {};
+		if (bpf_skb_load_bytes(skb, 0, &ip6h, sizeof(ip6h)) < 0)
+			return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+		l4_off = sizeof(ip6h);
+		proto = (__u32)ip6h.nexthdr;
+		bool is_non_initial_frag = false;
+		/* C-03 / SEC-05 / FINDING-004: Walk up to 8 IPv6 extension headers
+		 * (Hop-by-Hop, Routing, Fragment, DestOpts, AH), checking Fragment offset. */
+#pragma unroll
+		for (int ext_i = 0; ext_i < 8; ext_i++) {
+			if (proto == 0 || proto == 43 || proto == 60 ||
+			    proto == 135 || proto == 139 || proto == 140) {
+				__u8 eh[2] = {};
+				if (bpf_skb_load_bytes(skb, l4_off, eh, 2) < 0)
+					break;
+				proto = (__u32)eh[0];
+				l4_off += ((__u32)eh[1] + 1u) * 8u;
+			} else if (proto == 44) {
+				__u8 eh[4] = {};
+				if (bpf_skb_load_bytes(skb, l4_off, eh, 4) < 0)
+					break;
+				__u16 frag_field = (((__u16)eh[2]) << 8) | (__u16)eh[3];
+				if ((frag_field & 0xFFF8u) != 0)
+					is_non_initial_frag = true;
+				proto = (__u32)eh[0];
+				l4_off += 8u;
+			} else if (proto == 51) {
+				__u8 eh[2] = {};
+				if (bpf_skb_load_bytes(skb, l4_off, eh, 2) < 0)
+					break;
+				proto = (__u32)eh[0];
+				l4_off += ((__u32)eh[1] + 2u) * 4u;
+			} else {
+				break;
+			}
+		}
+		/* SEC-05 / FINDING-004 / WRD-04: If >8 extension headers or opaque
+		 * headers (ESP=50, Mobility=135, HIP=139, Shim6=140) remain unparsed,
+		 * mark ext_overflow and clear proto to 0 so both exact egress_policy
+		 * (probed for TCP and UDP below) and LPM rules still enforce fail-closed. */
+		if (proto == 0 || proto == 43 || proto == 44 || proto == 50 ||
+		    proto == 51 || proto == 60 || proto == 135 || proto == 139 || proto == 140) {
+			proto = 0;
+			ext_overflow = true;
+		}
+		__u8 raw6[16];
+		__builtin_memcpy(raw6, &ip6h.daddr, 16);
+		if (is_non_initial_frag)
+			ext_overflow = true;
+		if (!is_non_initial_frag && (proto == IPPROTO_TCP || proto == IPPROTO_UDP)) {
+			if (bpf_skb_load_bytes(skb, l4_off, &sport_be, 2) < 0 ||
+			    bpf_skb_load_bytes(skb, l4_off + 2, &dport_be, 2) < 0)
+				return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+		}
+		if (raw6[0] == 0 && raw6[1] == 0 && raw6[2] == 0 && raw6[3] == 0 &&
+		    raw6[4] == 0 && raw6[5] == 0 && raw6[6] == 0 && raw6[7] == 0 &&
+		    raw6[8] == 0 && raw6[9] == 0 && raw6[10] == 0xff && raw6[11] == 0xff) {
+			family = AF_INET;
+			__builtin_memcpy(addr, &raw6[12], 4);
+		} else {
+			family = AF_INET6;
+			__builtin_memcpy(addr, raw6, 16);
+		}
+	}
+
+	__u64 meta = wire_pkt_meta_pack(false, family, proto, l4_off, sport_be,
+					dport_be, ext_overflow);
+	__u64 addr_lo = wire_pkt_addr_lo(addr);
+	__u64 addr_hi = wire_pkt_addr_hi(addr);
+	struct egress_pkt_scratch_val *sc = egress_pkt_scratch_get();
+	if (!sc)
+		return egress_apply_deny_gate(true) ? EGRESS_PKT_ALLOW : EGRESS_PKT_DROP;
+	sc->addr_lo = addr_lo;
+	sc->addr_hi = addr_hi;
+	sc->meta = meta;
+	return EGRESS_PKT_CONTINUE;
 }
 
 SEC("cgroup_skb/egress")
@@ -5148,23 +5667,17 @@ int warden_egress_pkt(struct __sk_buff *skb)
 		return egress_apply_deny_gate(true);
 	}
 
-	__u32 key = 0;
-	struct warden_egress_pkt_state *st =
-		bpf_map_lookup_elem(&egress_pkt_state_map, &key);
-	if (!st)
-		return egress_apply_deny_gate(true);
+	int prc = egress_pkt_parse(skb);
+	if (prc != EGRESS_PKT_CONTINUE)
+		return prc;
 
-	int rc = egress_pkt_parse(skb, st);
+	egress_pkt_observe(skb);
+
+	int rc = egress_pkt_exact(skb);
 	if (rc != EGRESS_PKT_CONTINUE)
 		return rc == EGRESS_PKT_ALLOW ? 1 : 0;
 
-	egress_pkt_observe(skb, st);
-
-	rc = egress_pkt_exact(skb, st);
-	if (rc != EGRESS_PKT_CONTINUE)
-		return rc == EGRESS_PKT_ALLOW ? 1 : 0;
-
-	return egress_pkt_lpm(skb, st);
+	return egress_pkt_lpm(skb);
 }
 
 /* ── 24. cgroup_skb/ingress: DNS response metadata capture & cookie correlation ─ */
@@ -5209,10 +5722,12 @@ int warden_wire_ingress(struct __sk_buff *skb)
 			return 1;
 		l4_off = sizeof(ip6h);
 		proto = (__u32)ip6h.nexthdr;
-		/* C-03 / SEC-05: Walk up to 4 IPv6 extension headers on ingress wire-tap,
-		 * ignoring non-initial fragments so payload bytes are never parsed as L4. */
-#pragma unroll
-		for (int ext_i = 0; ext_i < 4; ext_i++) {
+		/* C-03 / SEC-05 / R42-T1-02: Walk up to 8 IPv6 extension headers on ingress
+		 * wire-tap, ignoring non-initial fragments so payload bytes are never parsed
+		 * as L4, and explicitly record ext_overflow telemetry if headers exceed 8. */
+		bool ext_overflow = false;
+#pragma clang loop unroll(disable)
+		for (int ext_i = 0; ext_i < 8; ext_i++) {
 			if (proto == 0 || proto == 43 || proto == 60) {
 				__u8 eh[2] = {};
 				if (bpf_skb_load_bytes(skb, l4_off, eh, 2) < 0)
@@ -5238,6 +5753,12 @@ int warden_wire_ingress(struct __sk_buff *skb)
 				break;
 			}
 		}
+		if (proto == 0 || proto == 43 || proto == 44 || proto == 51 || proto == 60) {
+			ext_overflow = true;
+			wire_count(WARDEN_WIRE_STAT_DROP);
+		}
+		if (ext_overflow)
+			return 1;
 		__u8 raw6[16];
 		__builtin_memcpy(raw6, &ip6h.saddr, 16);
 		if (proto == IPPROTO_TCP || proto == IPPROTO_UDP) {
@@ -5264,7 +5785,9 @@ int warden_wire_ingress(struct __sk_buff *skb)
 		 * for stateful RFC 1035/7766 userspace reassembly; keep dns_pending_req
 		 * anti-spoofing strictly on UDP/53. */
 		if (proto == IPPROTO_TCP) {
-			wire_tap_inspect_skb(skb, true, family, proto, addr, sport_be, dport_be, l4_off);
+			wire_tap_inspect_skb(skb, wire_pkt_addr_lo(addr), wire_pkt_addr_hi(addr),
+					     wire_pkt_meta_pack(true, family, proto, l4_off,
+								 sport_be, dport_be, false));
 			return 1;
 		}
 		__u16 txid_be = 0;
@@ -5282,7 +5805,9 @@ int warden_wire_ingress(struct __sk_buff *skb)
 		if (!exp || now_ns > *exp)
 			return 1;
 		bpf_map_delete_elem(&dns_pending_req, &rkey);
-		wire_tap_inspect_skb(skb, true, family, proto, addr, sport_be, dport_be, l4_off);
+		wire_tap_inspect_skb(skb, wire_pkt_addr_lo(addr), wire_pkt_addr_hi(addr),
+				     wire_pkt_meta_pack(true, family, proto, l4_off,
+							 sport_be, dport_be, false));
 	}
 	return 1;
 }
@@ -5356,12 +5881,10 @@ int warden_on_exit(struct trace_event_raw_sched_process_exit *ctx)
 	bpf_map_delete_elem(&accept_pending, &id);
 	bpf_map_delete_elem(&cred_pending, &id);
 
-	if (!sensor_emitting(CFG_EXEC_EMIT))
-		return 0;
-
-	/* RC7-REG-01: Linux decrements `signal->live` BEFORE invoking
+	/* RC7-REG-01 / R12-M-03: Linux decrements `signal->live` BEFORE invoking
 	 * `trace_sched_process_exit`, so when `live > 0` sibling threads still run.
-	 * Only emit WARDEN_PROC_EXIT and reap task taint when `live <= 0`. */
+	 * Always reap task taint when `live <= 0`, even when CFG_EXEC_EMIT is off,
+	 * so recycled tgids never inherit stale taint. */
 	struct task_struct *task = (struct task_struct *)bpf_get_current_task();
 	int live = BPF_CORE_READ(task, signal, live.counter);
 	__u32 tgid = (__u32)(id >> 32);
@@ -5369,6 +5892,9 @@ int warden_on_exit(struct trace_event_raw_sched_process_exit *ctx)
 		return 0;
 
 	bpf_map_delete_elem(&guard_task_taint, &tgid);
+
+	if (!sensor_emitting(CFG_EXEC_EMIT))
+		return 0;
 
 	struct warden_event *e = warden_reserve_event(WARDEN_PROC_EXIT);
 	if (!e)
@@ -5676,6 +6202,23 @@ struct {
 	__uint(map_flags, BPF_F_NO_PREALLOC);
 } xdp_shun_v6 SEC(".maps");
 
+/* R30-T1-02: Exact-match covering-prefix companion hash maps for xdp_shun_v4/v6. */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, WARDEN_XDP_SHUN_MAX);
+	__type(key, struct warden_xdp_lpm_v4_key);
+	__type(value, struct warden_xdp_shun_val);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+} xdp_shun_cov_v4 SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, WARDEN_XDP_SHUN_MAX);
+	__type(key, struct warden_xdp_lpm_v6_key);
+	__type(value, struct warden_xdp_shun_val);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+} xdp_shun_cov_v6 SEC(".maps");
+
 struct {
 	__uint(type, BPF_MAP_TYPE_LRU_PERCPU_HASH);
 	__uint(max_entries, WARDEN_XDP_RL_MAX);
@@ -5767,24 +6310,20 @@ static __always_inline int xdp_shun_v4_match(
 	if (shun->expires_ns == 0 || now_ns < shun->expires_ns)
 		return 1;
 
-	__u32 probe = shun->prefixlen;
-	if (probe > 32)
-		probe = 32;
+	/* R30-T1-02: Walk every covering prefix via exact-match xdp_shun_cov_v4,
+	 * clearing one host bit per step so expired narrower shuns never shadow
+	 * active broader CIDRs. More-specific prefixes than the expired match are
+	 * probed too; any active one would have been returned by the LPM lookup
+	 * above, so only expired entries can match there. Avoiding a bounded
+	 * scalar compare keeps this loop verifier-friendly on 5.15-6.x. */
 #pragma clang loop unroll(disable)
-	for (int i = 0; i < 32; i++) {
-		if (probe == 0)
-			break;
-		probe -= 1;
-		probe_key.prefixlen = probe;
+	for (int p = 31; p >= 0; p--) {
+		probe_key.addr[p >> 3] &= (__u8)~(0x80u >> (p & 7));
+		probe_key.prefixlen = (__u32)p;
 		struct warden_xdp_shun_val *cov =
-			bpf_map_lookup_elem(&xdp_shun_v4, &probe_key);
-		if (!cov)
-			break;
-		if (cov->expires_ns == 0 || now_ns < cov->expires_ns)
+			bpf_map_lookup_elem(&xdp_shun_cov_v4, &probe_key);
+		if (cov && (cov->expires_ns == 0 || now_ns < cov->expires_ns))
 			return 1;
-		if (cov->prefixlen > probe)
-			break;
-		probe = cov->prefixlen;
 	}
 	return 0;
 }
@@ -5800,24 +6339,17 @@ static __always_inline int xdp_shun_v6_match(
 	if (shun->expires_ns == 0 || now_ns < shun->expires_ns)
 		return 1;
 
-	__u32 probe = shun->prefixlen;
-	if (probe > 128)
-		probe = 128;
+	/* R30-T1-02: Walk every covering IPv6 prefix via exact-match
+	 * xdp_shun_cov_v6 (see v4 helper: probing more-specific prefixes is
+	 * harmless because any active one would have won the LPM lookup). */
 #pragma clang loop unroll(disable)
-	for (int i = 0; i < 128; i++) {
-		if (probe == 0)
-			break;
-		probe -= 1;
-		probe_key.prefixlen = probe;
+	for (int p = 127; p >= 0; p--) {
+		probe_key.addr[p >> 3] &= (__u8)~(0x80u >> (p & 7));
+		probe_key.prefixlen = (__u32)p;
 		struct warden_xdp_shun_val *cov =
-			bpf_map_lookup_elem(&xdp_shun_v6, &probe_key);
-		if (!cov)
-			break;
-		if (cov->expires_ns == 0 || now_ns < cov->expires_ns)
+			bpf_map_lookup_elem(&xdp_shun_cov_v6, &probe_key);
+		if (cov && (cov->expires_ns == 0 || now_ns < cov->expires_ns))
 			return 1;
-		if (cov->prefixlen > probe)
-			break;
-		probe = cov->prefixlen;
 	}
 	return 0;
 }
@@ -6022,8 +6554,11 @@ int warden_xdp_shield(struct xdp_md *ctx)
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
 		__u32 ihl_bytes = ((__u32)iph->ihl) * 4;
+		__u32 tot_len = bpf_ntohs(iph->tot_len);
+		__u64 pkt_len = (__u64)(long)data_end - (__u64)(long)data;
+		/* R33-T1-03: Count truncated IPv4 frames where l3_off + tot_len exceeds packet bytes. */
 		if (iph->version != 4 || iph->ihl < 5 ||
-		    bpf_ntohs(iph->tot_len) < ihl_bytes)
+		    tot_len < ihl_bytes || (__u64)l3_off + (__u64)tot_len > pkt_len)
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
 		/* WRD-03: Drop spoofed loopback source packets (127.0.0.0/8) arriving
@@ -6100,15 +6635,17 @@ int warden_xdp_shield(struct xdp_md *ctx)
 			}
 		}
 
-		/* RASA-065: Enforce IPv4 TCP header length and illegal flag checks
-		 * whenever XDP is active (not only when SYNPROXY is armed). */
-		if (iph->protocol == IPPROTO_TCP && iph->ihl == 5 &&
-		    (iph->frag_off & bpf_htons(0x3FFF)) == 0) {
-			struct tcphdr *tcph = (void *)(iph + 1);
+		/* RASA-065 / R33-T1-01: Enforce IPv4 TCP header length and illegal flag checks
+		 * whenever XDP is active, including packets carrying IPv4 options (ihl > 5). */
+		if (iph->protocol == IPPROTO_TCP && ihl_bytes >= 20u && ihl_bytes <= 60u &&
+		    (iph->frag_off & bpf_htons(0x1FFF)) == 0) {
+			struct tcphdr *tcph = (void *)(data + l3_off + ihl_bytes);
 			if ((void *)(tcph + 1) > data_end)
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 			__u32 th_len = ((__u32)tcph->doff) * 4u;
+			/* R35-T1-02: Bound TCP header length against both packet buffer and IPv4 tot_len. */
 			if (th_len < sizeof(*tcph) || th_len > 60u ||
+			    tot_len < ihl_bytes + th_len ||
 			    (void *)tcph + th_len > data_end)
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 			/* WRD-19: Drop illegal TCP flag combinations (SYN+FIN, SYN+RST, NULL)
@@ -6118,7 +6655,7 @@ int warden_xdp_shield(struct xdp_md *ctx)
 			     !tcph->psh && !tcph->urg))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
-			if (xdp_synproxy_armed() && pcfg) {
+			if (xdp_synproxy_armed() && pcfg && iph->ihl == 5 && (iph->frag_off & bpf_htons(0x2000)) == 0) {
 
 			struct bpf_sock_tuple tuple = {};
 			tuple.ipv4.saddr = iph->saddr;
@@ -6270,7 +6807,11 @@ int warden_xdp_shield(struct xdp_md *ctx)
 		if ((void *)(ip6h + 1) > data_end)
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
-		if (ip6h->version != 6)
+		__u64 pkt_len6 = (__u64)(long)data_end - (__u64)(long)data;
+		__u32 payload_len6 = bpf_ntohs(ip6h->payload_len);
+		/* R35-T1-02: Validate IPv6 payload_len against packet length. */
+		if (ip6h->version != 6 ||
+		    (__u64)l3_off + (__u64)sizeof(*ip6h) + (__u64)payload_len6 > pkt_len6)
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
 		/* WRD-03: Drop spoofed IPv6 loopback (::1) arriving on any non-loopback
@@ -6342,7 +6883,7 @@ int warden_xdp_shield(struct xdp_md *ctx)
 			__builtin_memcpy(rl6_key.addr, &ip6h->saddr, 8);
 			__u32 w0 = 0, w1 = 0;
 			__builtin_memcpy(&w0, rl6_key.addr, 4);
-			__builtin_memcpy(&w1, rl6_key.addr + 4, 2);
+			__builtin_memcpy(&w1, rl6_key.addr + 4, 4);
 			__u32 mb6 = (w0 ^ (w1 * 2246822519U)) * 2654435761U;
 			if (!xdp_rl_allow(&xdp_rl_v6, &rl6_key, mb6 >> 20, now_ns, pcfg))
 				return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_RATELIMIT, mode);
@@ -6397,6 +6938,11 @@ int warden_xdp_shield(struct xdp_md *ctx)
 		 * or TCP packets pushed beyond the 128B extension-header window. */
 		if (xdp_synproxy_armed() && pcfg &&
 		    (non_initial_frag || (nexthdr == IPPROTO_TCP && (ext_seen || l4_off > 128u))))
+			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
+
+		/* R33-T1-02: Drop IPv6 TCP pushed past the 128B extension-header window
+		 * whenever XDP is active so chained extension headers cannot bypass TCP checks. */
+		if (!non_initial_frag && nexthdr == IPPROTO_TCP && l4_off > 128u)
 			return xdp_verdict_drop(WARDEN_XDP_STAT_DROP_MALFORMED, mode);
 
 		if (!non_initial_frag && nexthdr == IPPROTO_TCP && l4_off <= 128u) {

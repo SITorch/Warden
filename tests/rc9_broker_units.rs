@@ -108,9 +108,17 @@ fn broker_unit_is_hardened_and_limited_to_attach_capabilities() {
     assert!(exec.contains("--broker-socket /run/warden-bpf/bpf.sock"));
     assert!(exec.contains("--broker-core-uid ${WARDEN_BROKER_CORE_UID}"));
     assert!(exec.contains("--broker-core-gid ${WARDEN_BROKER_CORE_GID}"));
-    assert!(exec.contains("--broker-socket-mode 0660"));
-    assert!(exec.contains("--broker-socket-gid ${WARDEN_BROKER_CORE_GID}"));
-    assert_eq!(last(&directives, "RuntimeDirectory"), Some("warden-bpf"));
+    assert!(
+        !exec.contains("--broker-socket-mode") && !exec.contains("--broker-socket-gid"),
+        "H-01: the broker lacks CAP_CHOWN and must receive its listener via warden-bpf.socket"
+    );
+    assert_eq!(last(&directives, "Requires"), Some("warden-bpf.socket"));
+    assert_eq!(
+        last(&directives, "After"),
+        Some("local-fs.target warden-bpf.socket")
+    );
+    assert_eq!(last(&directives, "Sockets"), Some("warden-bpf.socket"));
+    assert!(!directives.contains_key("RuntimeDirectory"));
 }
 
 #[test]
@@ -211,10 +219,17 @@ fn priv_broker_unit_is_hardened_and_limited_to_responder_capabilities() {
     assert!(exec.contains("--priv-socket /run/warden-priv/priv.sock"));
     assert!(exec.contains("--priv-core-uid ${WARDEN_BROKER_CORE_UID}"));
     assert!(exec.contains("--priv-core-gid ${WARDEN_BROKER_CORE_GID}"));
-    assert!(exec.contains("--priv-socket-mode 0660"));
-    assert!(exec.contains("--priv-socket-gid ${WARDEN_BROKER_CORE_GID}"));
-    assert_eq!(last(&directives, "RuntimeDirectory"), Some("warden-priv"));
-    assert_eq!(last(&directives, "RuntimeDirectoryMode"), Some("0755"));
+    assert!(
+        !exec.contains("--priv-socket-mode") && !exec.contains("--priv-socket-gid"),
+        "H-01: the unprivileged broker must receive its listener via warden-priv.socket"
+    );
+    assert_eq!(last(&directives, "Requires"), Some("warden-priv.socket"));
+    assert_eq!(
+        last(&directives, "After"),
+        Some("local-fs.target warden-priv.socket")
+    );
+    assert_eq!(last(&directives, "Sockets"), Some("warden-priv.socket"));
+    assert!(!directives.contains_key("RuntimeDirectory"));
 }
 
 #[test]
@@ -292,4 +307,46 @@ fn sysusers_provisions_distinct_priv_broker_account() {
             .map(|l| l.split_whitespace().nth(1)),
         "H-01: broker and core must be distinct accounts"
     );
+}
+
+#[test]
+fn socket_units_provision_listeners_without_chown_capability() {
+    for (socket_name, listen_path, service_name) in [
+        (
+            "systemd/warden-bpf.socket",
+            "/run/warden-bpf/bpf.sock",
+            "warden-bpf.service",
+        ),
+        (
+            "systemd/warden-priv.socket",
+            "/run/warden-priv/priv.sock",
+            "warden-priv.service",
+        ),
+    ] {
+        let socket = fs::read_to_string(socket_name).expect("socket unit");
+        let directives = active_directives(&socket);
+        assert_eq!(
+            last(&directives, "ListenSequentialPacket"),
+            Some(listen_path),
+            "H-01: {socket_name} must provide the SEQPACKET listener"
+        );
+        assert_eq!(last(&directives, "SocketUser"), Some("root"));
+        assert_eq!(last(&directives, "SocketGroup"), Some("warden"));
+        assert_eq!(last(&directives, "SocketMode"), Some("0660"));
+        assert_eq!(last(&directives, "DirectoryMode"), Some("0755"));
+        assert_eq!(last(&directives, "RemoveOnStop"), Some("true"));
+        assert_eq!(last(&directives, "PartOf"), Some("warden.service"));
+        assert_eq!(last(&directives, "WantedBy"), Some("sockets.target"));
+
+        let service = fs::read_to_string(format!("systemd/{service_name}")).expect("service unit");
+        let svc = active_directives(&service);
+        assert_eq!(
+            last(&svc, "Requires"),
+            Some(socket_name.rsplit('/').next().unwrap())
+        );
+        assert_eq!(
+            last(&svc, "Sockets"),
+            Some(socket_name.rsplit('/').next().unwrap())
+        );
+    }
 }

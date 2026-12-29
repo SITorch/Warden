@@ -41,12 +41,24 @@ pub const WARDEN_GUARD_ALLOW_INIT: u32 = 0x8;
 /// WARDEN-V6-03: Collect `(dev, ino)` of every non-root ancestor directory of an
 /// absolute path using component-by-component `openat(O_PATH | O_NOFOLLOW | O_DIRECTORY)`.
 /// Collect open O_PATH handles + `(dev, ino)` for every non-root ancestor directory.
-pub fn open_ancestor_dirs_nofollow(path: &str) -> Vec<((u64, u64), File)> {
+/// R19-T1-01 / R19-T1-02 / R19-T1-08: Collect `(canonical_path, (dev, ino), fd)`
+/// for every non-root ancestor directory of an absolute path, filtering `.` and
+/// rejecting `..` components.
+pub fn open_ancestor_dirs_with_paths_nofollow(path: &str) -> Vec<(String, (u64, u64), File)> {
     let mut out = Vec::new();
     if !path.starts_with('/') {
         return out;
     }
-    let components: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+    let mut components: Vec<&str> = Vec::new();
+    for comp in path.split('/') {
+        if comp.is_empty() || comp == "." {
+            continue;
+        }
+        if comp == ".." {
+            return out;
+        }
+        components.push(comp);
+    }
     if components.len() <= 1 {
         return out;
     }
@@ -60,7 +72,10 @@ pub fn open_ancestor_dirs_nofollow(path: &str) -> Vec<((u64, u64), File)> {
         return out;
     }
     let mut dir_file = unsafe { File::from_raw_fd(root_fd) };
+    let mut cur_path = String::new();
     for comp in &components[..components.len() - 1] {
+        cur_path.push('/');
+        cur_path.push_str(comp);
         let Ok(c_comp) = CString::new(*comp) else {
             break;
         };
@@ -82,12 +97,19 @@ pub fn open_ancestor_dirs_nofollow(path: &str) -> Vec<((u64, u64), File)> {
             let dup_fd = unsafe { libc::fcntl(next_file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
             if dup_fd >= 0 {
                 let dup_file = unsafe { File::from_raw_fd(dup_fd) };
-                out.push((dev_ino, dup_file));
+                out.push((cur_path.clone(), dev_ino, dup_file));
             }
         }
         dir_file = next_file;
     }
     out
+}
+
+pub fn open_ancestor_dirs_nofollow(path: &str) -> Vec<((u64, u64), File)> {
+    open_ancestor_dirs_with_paths_nofollow(path)
+        .into_iter()
+        .map(|(_, dev_ino, fd)| (dev_ino, fd))
+        .collect()
 }
 
 fn stat_ancestor_dirs_nofollow(path: &str) -> Vec<(u64, u64)> {
@@ -696,6 +718,11 @@ pub fn resolve_with(
     sensitive: &[SensitiveFile],
 ) -> BTreeMap<(u64, u64), GuardPolicy> {
     let mut out: BTreeMap<(u64, u64), GuardPolicy> = BTreeMap::new();
+    // R45-T1-03: Capture pass-1 resolved (dev, ino) identities for guarded files
+    // and authorized_exe binaries so passes 2 and 3 reuse the exact pass-1 inode
+    // instead of re-statting paths by string (eliminating 3-pass TOCTOU).
+    let mut resolved_leaves: Vec<(&str, (u64, u64))> = Vec::with_capacity(files.len());
+    let mut resolved_exes: Vec<(&str, (u64, u64))> = Vec::new();
     for g in files {
         let meta = match stat_regular_nofollow(&g.path) {
             Ok(m) => {
@@ -717,6 +744,7 @@ pub fn resolve_with(
         };
         let dev = to_kernel_dev(meta.st_dev());
         let ino = meta.st_ino();
+        resolved_leaves.push((g.path.as_str(), (dev, ino)));
         let mut flags = g.flags();
         let (authorized_exe_dev, authorized_exe_ino) = if let Some(ref exe_path) = g.authorized_exe
         {
@@ -725,6 +753,7 @@ pub fn resolve_with(
                 Ok(em) => {
                     let cur_dev = to_kernel_dev(em.st_dev());
                     let cur_ino = em.st_ino();
+                    resolved_exes.push((exe_path.as_str(), (cur_dev, cur_ino)));
                     // W8-HI-03: Pin initial (dev, ino, sha256) of every authorized_exe.
                     // On periodic refresh ticks, refuse to auto-pin a replaced binary and
                     // fail closed (0, 0) with a Critical self-tamper error.
@@ -786,10 +815,13 @@ pub fn resolve_with(
                     // different owner — does not need the values to be debuggable.
                     log::error!(
                         "enforce: guarded file {:?} (dev={dev}, ino={ino}) conflicts on \
-                         authorized_uid (keeping the existing rule, not the duplicate); \
+                         authorized_uid (failing closed: clearing allow_root and pinning unmatchable uid); \
                          resolve duplicate rules",
                         g.path
                     );
+                    // Fail closed: neither conflicting owner is authorized until resolved.
+                    existing.authorized_uid = u32::MAX;
+                    existing.flags &= !WARDEN_GUARD_ALLOW_ROOT;
                 } else {
                     log::warn!(
                         "enforce: guarded file {:?} resolves to an inode already guarded \
@@ -842,12 +874,7 @@ pub fn resolve_with(
     // files with WARDEN_GUARD_DIR_NO_RENAME, propagating WARDEN_GUARD_REQUIRE_EXE
     // + authorized_exe_dev/ino from the resolved leaf policy and merging shared
     // ancestors by strictest intersection (never first-wins or_insert).
-    for g in files {
-        let leaf_meta = match stat_regular_nofollow(&g.path) {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
-        let leaf_key = (to_kernel_dev(leaf_meta.st_dev()), leaf_meta.st_ino());
+    for &(leaf_path, leaf_key) in &resolved_leaves {
         let leaf_pol = match out.get(&leaf_key).copied() {
             Some(pol) => pol,
             None => continue,
@@ -861,7 +888,7 @@ pub fn resolve_with(
             authorized_exe_dev: leaf_pol.authorized_exe_dev,
             authorized_exe_ino: leaf_pol.authorized_exe_ino,
         };
-        for anc_key in stat_ancestor_dirs_nofollow(&g.path) {
+        for anc_key in stat_ancestor_dirs_nofollow(leaf_path) {
             match out.get_mut(&anc_key) {
                 Some(existing) => {
                     existing.deny_intents |= dir_pol.deny_intents;
@@ -902,12 +929,8 @@ pub fn resolve_with(
     // W8-HI-03: Auto-guard every configured `authorized_exe` binary (WRITE/UNLINK/RENAME/
     // SETATTR deny) and its non-root ancestor directories (`DIR_NO_RENAME`) so an attacker
     // cannot replace an authorized executable or swap its parent directory.
-    for g in files {
-        let Some(ref exe_path) = g.authorized_exe else {
-            continue;
-        };
-        if let Ok(em) = stat_regular_nofollow(exe_path) {
-            let exe_key = (to_kernel_dev(em.st_dev()), em.st_ino());
+    for &(exe_path, exe_key) in &resolved_exes {
+        {
             let exe_guard = GuardPolicy {
                 authorized_uid: u32::MAX, // W8-HI-03: deny even uid=0 root from modifying pinned authorized_exe
                 deny_intents: crate::config::WARDEN_INTENT_WRITE,
@@ -1013,8 +1036,45 @@ pub fn parse_proc_cgroup_v2_path(contents: &str) -> Option<String> {
     None
 }
 
-/// W7-01 / W8-01 / W8-04: Resolve Warden's own cgroup v2 control file paths
-/// (`cgroup.kill`, `cgroup.freeze`, `cgroup.procs`) from `/proc/self/cgroup`.
+/// R27-T3-02: Pure helper resolving Warden's leaf cgroup control files AND every
+/// non-root ancestor slice's `cgroup.kill` / `cgroup.freeze` files from a relative
+/// cgroup v2 path (e.g. `/system.slice/warden.service`).
+pub fn cgroup_control_paths_for_rel(rel: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let trimmed = rel.trim_end_matches('/');
+    // Leaf cgroup controls (skip root cgroup `/sys/fs/cgroup` itself).
+    if !trimmed.is_empty() && trimmed != "/" {
+        let base = format!("/sys/fs/cgroup{trimmed}");
+        for leaf in [
+            "cgroup.kill",
+            "cgroup.freeze",
+            "cgroup.procs",
+            "cgroup.threads",
+            "pids.max",
+            "memory.max",
+        ] {
+            out.push(format!("{base}/{leaf}"));
+        }
+        // Walk every non-root ancestor segment (e.g. `/system.slice`) and guard
+        // `cgroup.kill` and `cgroup.freeze` so a privileged local attacker cannot
+        // freeze or kill Warden via its parent slice.
+        let mut cur = trimmed;
+        while let Some(pos) = cur.rfind('/') {
+            let parent = &cur[..pos];
+            if parent.is_empty() || parent == "/" {
+                break;
+            }
+            let anc_base = format!("/sys/fs/cgroup{parent}");
+            out.push(format!("{anc_base}/cgroup.kill"));
+            out.push(format!("{anc_base}/cgroup.freeze"));
+            cur = parent;
+        }
+    }
+    out
+}
+
+/// W7-01 / W8-01 / W8-04 / R27-T3-02: Resolve Warden's own cgroup v2 control
+/// file paths (leaf + non-root ancestor slices) from `/proc/self/cgroup`.
 pub fn self_cgroup_control_paths() -> Vec<String> {
     let Ok(proc_cg) = std::fs::read_to_string("/proc/self/cgroup") else {
         return Vec::new();
@@ -1022,11 +1082,7 @@ pub fn self_cgroup_control_paths() -> Vec<String> {
     let Some(rel) = parse_proc_cgroup_v2_path(&proc_cg) else {
         return Vec::new();
     };
-    let base = format!("/sys/fs/cgroup{rel}");
-    ["cgroup.kill", "cgroup.freeze", "cgroup.procs"]
-        .into_iter()
-        .map(|leaf| format!("{base}/{leaf}"))
-        .collect()
+    cgroup_control_paths_for_rel(&rel)
 }
 
 /// W7-01 / W8-01: Auto-guard Warden's own cgroup v2 `cgroup.kill`, `cgroup.freeze`,
@@ -1070,7 +1126,9 @@ type PinnedAuthorizedExes =
 static PINNED_AUTHORIZED_EXES: std::sync::OnceLock<PinnedAuthorizedExes> =
     std::sync::OnceLock::new();
 
-fn sha256_regular_nofollow(path: &str) -> std::io::Result<[u8; 32]> {
+const MAX_AUTHORIZED_EXE_HASH_BYTES: u64 = 256 * 1024 * 1024;
+
+fn sha256_regular_nofollow(path: &str) -> std::io::Result<((u64, u64), [u8; 32])> {
     use std::io::Read;
     let (opath_fd, meta) = open_regular_nofollow_fd(path)?;
     if !meta.is_file() {
@@ -1079,27 +1137,41 @@ fn sha256_regular_nofollow(path: &str) -> std::io::Result<[u8; 32]> {
             "authorized_exe is not a regular file",
         ));
     }
+    let dev_ino = (to_kernel_dev(meta.st_dev()), meta.st_ino());
     // Re-open the already-validated O_PATH descriptor via /proc/self/fd/<n>
     // so we read the exact pinned inode without any TOCTOU symlink traversal.
     let mut file = File::open(format!("/proc/self/fd/{}", opath_fd.as_raw_fd()))?;
     let mut hasher = crate::hmac::Sha256Hasher::new();
     let mut buf = [0u8; 8192];
+    let mut total = 0u64;
     loop {
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
         }
+        total = total.saturating_add(n as u64);
+        if total > MAX_AUTHORIZED_EXE_HASH_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "authorized_exe exceeds maximum hash read limit",
+            ));
+        }
         hasher.update(&buf[..n]);
     }
-    Ok(hasher.finalize())
+    Ok((dev_ino, hasher.finalize()))
 }
 
-/// W8-HI-03: Pin the initial `(dev, ino, sha256)` of an `authorized_exe` binary on
-/// first observation and reject any subsequent silent replacement without an explicit
-/// authorized reload reset.
+/// W8-HI-03 / R15-M-03: Pin the initial `(dev, ino, sha256)` of an `authorized_exe`
+/// binary on first observation and reject any subsequent silent replacement or
+/// `(dev, ino)` swap between lstat and hash read.
 pub fn verify_or_pin_authorized_exe(path: &str, dev: u64, ino: u64) -> Result<(), String> {
-    let digest = sha256_regular_nofollow(path)
+    let ((actual_dev, actual_ino), digest) = sha256_regular_nofollow(path)
         .map_err(|e| format!("failed to hash authorized_exe {path:?}: {e}"))?;
+    if actual_dev != dev || actual_ino != ino {
+        return Err(format!(
+            "inode changed between stat and hash from ({dev},{ino}) to ({actual_dev},{actual_ino})"
+        ));
+    }
     let map = PINNED_AUTHORIZED_EXES
         .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
@@ -1126,6 +1198,26 @@ pub fn reset_authorized_exe_pins_for_reload() {
         let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
         guard.clear();
     }
+}
+
+/// R39-T3-05: Snapshot the pinned `authorized_exe` digests before clearing them
+/// on SIGHUP so they can be restored atomically if `sync_guarded_inodes` fails.
+pub fn snapshot_authorized_exe_pins() -> std::collections::HashMap<String, (u64, u64, [u8; 32])> {
+    PINNED_AUTHORIZED_EXES
+        .get()
+        .map(|m| m.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        .unwrap_or_default()
+}
+
+/// R39-T3-05: Restore previously snapped `authorized_exe` pins after a failed
+/// SIGHUP `sync_guarded_inodes` so the old pins remain enforced.
+pub fn restore_authorized_exe_pins(
+    snapshot: std::collections::HashMap<String, (u64, u64, [u8; 32])>,
+) {
+    let map = PINNED_AUTHORIZED_EXES
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = snapshot;
 }
 
 /// W8-HI-10: Enroll ransomware canary / watched absolute paths as observe-only
@@ -1456,7 +1548,8 @@ mod tests {
         std::fs::remove_file(&path).ok();
 
         let pol = resolved.get(&key).expect("inode must be installed");
-        assert_eq!(pol.authorized_uid, 991);
+        // R8-M-16: Conflicting duplicate authorized_uid rules must fail closed (u32::MAX).
+        assert_eq!(pol.authorized_uid, u32::MAX);
         assert_eq!(pol.flags & WARDEN_GUARD_ALLOW_ROOT, 0);
         assert_eq!(pol.deny_intents, WARDEN_INTENT_READ | WARDEN_INTENT_EXEC);
     }
@@ -1497,5 +1590,18 @@ mod tests {
         let _ = std::fs::remove_file(&secret);
         let _ = std::fs::remove_file(&bin_a);
         let _ = std::fs::remove_file(&bin_b);
+    }
+
+    #[test]
+    fn wave2_verify_or_pin_rejects_dev_ino_mismatch() {
+        let p = std::env::temp_dir().join(format!("warden-guard-w2-{}", std::process::id()));
+        std::fs::write(&p, b"binary-content").unwrap();
+        let meta = stat_regular_nofollow(p.to_str().unwrap()).unwrap();
+        let dev = to_kernel_dev(meta.st_dev());
+        let ino = meta.st_ino();
+        let err = verify_or_pin_authorized_exe(p.to_str().unwrap(), dev, ino.wrapping_add(1))
+            .expect_err("must reject mismatched (dev, ino)");
+        assert!(err.contains("inode changed between stat and hash"));
+        let _ = std::fs::remove_file(&p);
     }
 }

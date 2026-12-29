@@ -56,9 +56,75 @@ impl Loaded {
             &self.guarded_path_identities,
             &current_paths,
         );
+        // W8-L04 / R12-H-03: Insert enforcing guarded_files (`deny_intents != 0`)
+        // BEFORE observe-only sensitive_files (`deny_intents == 0`), and insert
+        // new/updated entries BEFORE removing stale keys so no temporary protection
+        // gap exists during reload/reconcile.
+        const GUARDED_INODES_MAX: usize = 4096;
+        let mut live_at_start = map.keys().count();
+        let mut capacity_overflow = 0usize;
         let mut removal_errors = Vec::new();
+        let mut removed_early: BTreeSet<(u64, u64)> = BTreeSet::new();
+        let mut removable_stale: Vec<(u64, u64)> = stale_keys
+            .iter()
+            .copied()
+            .filter(|k| !retained.contains(k))
+            .collect();
+        // R27-T3-04: Explicit 4-tier priority ordering under map-capacity pressure:
+        //   Tier 0: self-cgroup control guards (WARDEN_GUARD_ALLOW_INIT)
+        //   Tier 1: pinned authorized_exe binaries & ancestors (deny != 0 && authorized_uid == u32::MAX)
+        //   Tier 2: remaining enforcing guarded_files & DIR_NO_RENAME ancestors (deny != 0)
+        //   Tier 3: observe-only sensitive_files (deny == 0)
+        let tier0 = want
+            .iter()
+            .filter(|(_, p)| (p.flags & crate::guard::WARDEN_GUARD_ALLOW_INIT) != 0);
+        let tier1 = want.iter().filter(|(_, p)| {
+            (p.flags & crate::guard::WARDEN_GUARD_ALLOW_INIT) == 0
+                && p.deny_intents != 0
+                && p.authorized_uid == u32::MAX
+        });
+        let tier2 = want.iter().filter(|(_, p)| {
+            (p.flags & crate::guard::WARDEN_GUARD_ALLOW_INIT) == 0
+                && p.deny_intents != 0
+                && p.authorized_uid != u32::MAX
+        });
+        let tier3 = want.iter().filter(|(_, p)| {
+            (p.flags & crate::guard::WARDEN_GUARD_ALLOW_INIT) == 0 && p.deny_intents == 0
+        });
+        let prioritized = tier0.chain(tier1).chain(tier2).chain(tier3);
+        for ((dev, ino), policy) in prioritized {
+            let key = InodeKey {
+                dev: *dev,
+                ino: *ino,
+            };
+            let already_present = have.contains(&(*dev, *ino));
+            if !already_present && live_at_start >= GUARDED_INODES_MAX {
+                if let Some((sdev, sino)) = removable_stale.pop() {
+                    if let Err(e) = map.remove(&InodeKey {
+                        dev: sdev,
+                        ino: sino,
+                    }) {
+                        removal_errors.push(format!("({sdev}, {sino}): {e}"));
+                        capacity_overflow += 1;
+                        continue;
+                    }
+                    removed_early.insert((sdev, sino));
+                    live_at_start = live_at_start.saturating_sub(1);
+                } else {
+                    capacity_overflow += 1;
+                    continue;
+                }
+            }
+            map.insert(key, *policy, 0)?;
+            if !already_present {
+                live_at_start += 1;
+            }
+        }
         for (dev, ino) in &stale_keys {
             let key = (*dev, *ino);
+            if removed_early.contains(&key) {
+                continue;
+            }
             if retained.contains(&key) {
                 if self.overmount_retained_keys.insert(key) {
                     log::error!(
@@ -107,46 +173,7 @@ impl Loaded {
         }
         next_identities.retain(|path, _| current_paths.contains_key(path));
         self.guarded_path_identities = next_identities;
-
-        // W8-L04: Insert enforcing guarded_files (`deny_intents != 0`) BEFORE
-        // observe-only sensitive_files (`deny_intents == 0`) so observe-only
-        // entries can never displace armed enforcement at the 4096-slot ceiling.
-        //
-        // Capacity is accounted deterministically from the live key count rather
-        // than inferred from an insert error's message. The old shape matched
-        // `format!("{e}").contains("E2BIG")`, which is both brittle (an aya
-        // message change silently turns a full map into a fatal reconcile error
-        // and a restart loop) and wrong at the boundary (`want.len() >
-        // GUARDED_INODES_MAX` only recognises overflow when the *desired* set is
-        // oversize, not when the kernel map is already full). Below capacity any
-        // insert error is a real failure and stays fatal.
-        const GUARDED_INODES_MAX: usize = 4096;
-        // Count every key the kernel map still holds, decodable or not: an
-        // undecodable key is skipped by `have` yet still occupies a slot, and the
-        // kernel enforces the cap over real slots. Keys already present AND still
-        // wanted will be overwritten in place and consume no new slot, so only
-        // genuinely new keys grow this count.
-        let mut live_at_start = map.keys().count();
-        let mut capacity_overflow = 0usize;
-        let prioritized = want
-            .iter()
-            .filter(|(_, p)| p.deny_intents != 0)
-            .chain(want.iter().filter(|(_, p)| p.deny_intents == 0));
-        for ((dev, ino), policy) in prioritized {
-            let key = InodeKey {
-                dev: *dev,
-                ino: *ino,
-            };
-            let already_present = have.contains(&(*dev, *ino));
-            if !already_present && live_at_start >= GUARDED_INODES_MAX {
-                capacity_overflow += 1;
-                continue;
-            }
-            map.insert(key, *policy, 0)?;
-            if !already_present {
-                live_at_start += 1;
-            }
-        }
+        self.last_guarded_inodes_overflow = capacity_overflow;
         if capacity_overflow > 0 {
             log::error!(
                 "enforce: guarded_inodes map (capacity {GUARDED_INODES_MAX}) could not admit \
@@ -175,10 +202,11 @@ impl Loaded {
         files: &[crate::config::GuardedFile],
         sensitive: &[crate::config::SensitiveFile],
         resolved: &BTreeMap<(u64, u64), GuardPolicy>,
-    ) {
+    ) -> anyhow::Result<()> {
         if !self.lsm_attached {
-            return;
+            return Ok(());
         }
+        let mut storage_errors: Vec<String> = Vec::new();
         let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
         if let Some(ref storage_map) = self.guarded_inode_storage {
             let map_fd = raw_fd_of_map(storage_map);
@@ -201,43 +229,74 @@ impl Loaded {
                         authorized_exe_dev: 0,
                         authorized_exe_ino: 0,
                     };
-                    if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(&g.path) {
-                        let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
-                        let pol = resolved.get(&key).copied().unwrap_or(fallback_pol);
-                        let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol);
-                        if crate::guard::fd_is_overlayfs(&fd) {
-                            for back in crate::guard::overlay_backing_paths(&g.path, &mountinfo) {
-                                current_paths.insert(back.clone());
-                                if let Ok((bfd, _)) = crate::guard::open_regular_nofollow_fd(&back)
+                    match crate::guard::open_regular_nofollow_fd(&g.path) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                            storage_errors.push(format!("open {}: {e}", g.path));
+                        }
+                        Err(_) => {}
+                        Ok((fd, meta)) => {
+                            let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
+                            let pol = resolved.get(&key).copied().unwrap_or(fallback_pol);
+                            if let Err(e) =
+                                bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol)
+                            {
+                                storage_errors.push(format!("update {}: {e}", g.path));
+                            }
+                            if crate::guard::fd_is_overlayfs(&fd) {
+                                for back in crate::guard::overlay_backing_paths(&g.path, &mountinfo)
                                 {
-                                    let _ =
-                                        bpf_inode_storage_update_pod(map_fd, bfd.as_raw_fd(), &pol);
+                                    current_paths.insert(back.clone());
+                                    match crate::guard::open_regular_nofollow_fd(&back) {
+                                        Ok((bfd, _)) => {
+                                            if let Err(e) = bpf_inode_storage_update_pod(
+                                                map_fd,
+                                                bfd.as_raw_fd(),
+                                                &pol,
+                                            ) {
+                                                storage_errors
+                                                    .push(format!("update backing {back}: {e}"));
+                                            }
+                                        }
+                                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                                            storage_errors
+                                                .push(format!("open backing {back}: {e}"));
+                                        }
+                                        Err(_) => {}
+                                    }
                                 }
                             }
                         }
                     }
-                    for (anc_key, anc_fd) in crate::guard::open_ancestor_dirs_nofollow(&g.path) {
+                    // R19-T1-01 & R19-T1-02: Apply each ancestor's policy ONLY to that
+                    // exact ancestor and its own OverlayFS backing directories, and record
+                    // ancestor paths in `current_paths` so stale dir policies are pruned.
+                    for (anc_path, anc_key, anc_fd) in
+                        crate::guard::open_ancestor_dirs_with_paths_nofollow(&g.path)
+                    {
                         if let Some(pol) = resolved.get(&anc_key) {
-                            let _ = bpf_inode_storage_update_pod(map_fd, anc_fd.as_raw_fd(), pol);
+                            current_paths.insert(anc_path.clone());
+                            if let Err(e) =
+                                bpf_inode_storage_update_pod(map_fd, anc_fd.as_raw_fd(), pol)
+                            {
+                                storage_errors
+                                    .push(format!("update ancestor {anc_path} of {}: {e}", g.path));
+                            }
                             if crate::guard::fd_is_overlayfs(&anc_fd) {
-                                let mut anc_path = std::path::Path::new(&g.path);
-                                while let Some(parent) = anc_path.parent() {
-                                    let p_str = parent.to_string_lossy();
-                                    if p_str == "/" || p_str.is_empty() {
-                                        break;
-                                    }
-                                    for back in
-                                        crate::guard::overlay_backing_paths(&p_str, &mountinfo)
-                                    {
-                                        if let Ok(bfd) = crate::guard::open_dir_nofollow_fd(&back) {
-                                            let _ = bpf_inode_storage_update_pod(
-                                                map_fd,
-                                                bfd.as_raw_fd(),
-                                                pol,
-                                            );
+                                for back in
+                                    crate::guard::overlay_backing_paths(&anc_path, &mountinfo)
+                                {
+                                    current_paths.insert(back.clone());
+                                    if let Ok(bfd) = crate::guard::open_dir_nofollow_fd(&back) {
+                                        if let Err(e) = bpf_inode_storage_update_pod(
+                                            map_fd,
+                                            bfd.as_raw_fd(),
+                                            pol,
+                                        ) {
+                                            storage_errors.push(format!(
+                                                "update ancestor backing {back}: {e}"
+                                            ));
                                         }
                                     }
-                                    anc_path = parent;
                                 }
                             }
                         }
@@ -248,7 +307,11 @@ impl Loaded {
                     if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(&s.path) {
                         let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
                         if let Some(pol) = resolved.get(&key) {
-                            let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), pol);
+                            if let Err(e) =
+                                bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), pol)
+                            {
+                                storage_errors.push(format!("update sensitive {}: {e}", s.path));
+                            }
                             if crate::guard::fd_is_overlayfs(&fd) {
                                 for back in crate::guard::overlay_backing_paths(&s.path, &mountinfo)
                                 {
@@ -256,11 +319,15 @@ impl Loaded {
                                     if let Ok((bfd, _)) =
                                         crate::guard::open_regular_nofollow_fd(&back)
                                     {
-                                        let _ = bpf_inode_storage_update_pod(
+                                        if let Err(e) = bpf_inode_storage_update_pod(
                                             map_fd,
                                             bfd.as_raw_fd(),
                                             pol,
-                                        );
+                                        ) {
+                                            storage_errors.push(format!(
+                                                "update sensitive backing {back}: {e}"
+                                            ));
+                                        }
                                     }
                                 }
                             }
@@ -280,16 +347,50 @@ impl Loaded {
                 };
                 for cg_path in crate::guard::self_cgroup_control_paths() {
                     current_paths.insert(cg_path.clone());
-                    if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(&cg_path) {
-                        let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
-                        let pol = resolved.get(&key).copied().unwrap_or(fallback_cg_pol);
-                        let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol);
+                    match crate::guard::open_regular_nofollow_fd(&cg_path) {
+                        Ok((fd, meta)) => {
+                            let key = (crate::guard::to_kernel_dev(meta.dev()), meta.ino());
+                            let pol = resolved.get(&key).copied().unwrap_or(fallback_cg_pol);
+                            if let Err(e) =
+                                bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &pol)
+                            {
+                                storage_errors.push(format!("update cgroup {cg_path}: {e}"));
+                            }
+                        }
+                        Err(e) => {
+                            // R37-T1-06: Record mandatory self-cgroup open errors instead of swallowing.
+                            storage_errors.push(format!("open cgroup {cg_path}: {e}"));
+                        }
                     }
                 }
+                let mut retain_failed_guarded = Vec::new();
                 for stale in self.synced_guarded_storage_paths.difference(&current_paths) {
-                    if let Ok((fd, _)) = crate::guard::open_regular_nofollow_fd(stale) {
-                        let _ = bpf_inode_storage_delete_fd(map_fd, fd.as_raw_fd());
+                    // R19-T1-02: Support deleting stale regular-file AND ancestor-directory
+                    // inode storage entries when guarded_files paths are removed/relocated.
+                    let opened_fd = match crate::guard::open_regular_nofollow_fd(stale) {
+                        Ok((fd, _)) => Ok(fd),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(e) => match crate::guard::open_dir_nofollow_fd(stale) {
+                            Ok(dfd) => Ok(dfd),
+                            Err(de) if de.kind() == std::io::ErrorKind::NotFound => continue,
+                            Err(_) => Err(e),
+                        },
+                    };
+                    match opened_fd {
+                        Ok(fd) => {
+                            if let Err(e) = bpf_inode_storage_delete_fd(map_fd, fd.as_raw_fd()) {
+                                storage_errors.push(format!("delete stale {stale}: {e}"));
+                                retain_failed_guarded.push(stale.clone());
+                            }
+                        }
+                        Err(e) => {
+                            storage_errors.push(format!("open stale {stale}: {e}"));
+                            retain_failed_guarded.push(stale.clone());
+                        }
                     }
+                }
+                for p in retain_failed_guarded {
+                    current_paths.insert(p);
                 }
                 self.synced_guarded_storage_paths = current_paths;
             }
@@ -302,13 +403,30 @@ impl Loaded {
                 let mut current_exes = std::collections::BTreeSet::new();
                 for g in files {
                     if let Some(ref exe_path) = g.authorized_exe {
-                        current_exes.insert(exe_path.clone());
                         if let Ok((fd, meta)) = crate::guard::open_regular_nofollow_fd(exe_path) {
                             let tag = InodeKey {
                                 dev: crate::guard::to_kernel_dev(meta.dev()),
                                 ino: meta.ino(),
                             };
-                            let _ = bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &tag);
+                            // R42-T2-02: Verify authorized_exe against pinned (dev, ino)
+                            // before granting kernel ptrace self-protection in
+                            // authorized_exe_storage; delete any stale tag on drift.
+                            if let Err(drift_msg) = crate::guard::verify_or_pin_authorized_exe(
+                                exe_path, tag.dev, tag.ino,
+                            ) {
+                                log::warn!(
+                                    "guard_sync: refusing authorized_exe_storage ptrace protection for drifted binary {exe_path}: {drift_msg}"
+                                );
+                                let _ = bpf_inode_storage_delete_fd(map_fd, fd.as_raw_fd());
+                                continue;
+                            }
+                            current_exes.insert(exe_path.clone());
+                            if let Err(e) =
+                                bpf_inode_storage_update_pod(map_fd, fd.as_raw_fd(), &tag)
+                            {
+                                storage_errors
+                                    .push(format!("update authorized_exe {exe_path}: {e}"));
+                            }
                             if crate::guard::fd_is_overlayfs(&fd) {
                                 for back in
                                     crate::guard::overlay_backing_paths(exe_path, &mountinfo)
@@ -317,28 +435,55 @@ impl Loaded {
                                     if let Ok((bfd, _)) =
                                         crate::guard::open_regular_nofollow_fd(&back)
                                     {
-                                        let _ = bpf_inode_storage_update_pod(
+                                        if let Err(e) = bpf_inode_storage_update_pod(
                                             map_fd,
                                             bfd.as_raw_fd(),
                                             &tag,
-                                        );
+                                        ) {
+                                            storage_errors.push(format!(
+                                                "update authorized_exe backing {back}: {e}"
+                                            ));
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                let mut retain_failed_exes = Vec::new();
                 for stale in self
                     .synced_authorized_storage_paths
                     .difference(&current_exes)
                 {
-                    if let Ok((fd, _)) = crate::guard::open_regular_nofollow_fd(stale) {
-                        let _ = bpf_inode_storage_delete_fd(map_fd, fd.as_raw_fd());
+                    match crate::guard::open_regular_nofollow_fd(stale) {
+                        Ok((fd, _)) => {
+                            if let Err(e) = bpf_inode_storage_delete_fd(map_fd, fd.as_raw_fd()) {
+                                storage_errors
+                                    .push(format!("delete stale authorized_exe {stale}: {e}"));
+                                retain_failed_exes.push(stale.clone());
+                            }
+                        }
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                            storage_errors.push(format!("open stale authorized_exe {stale}: {e}"));
+                            retain_failed_exes.push(stale.clone());
+                        }
+                        Err(_) => {}
                     }
+                }
+                for p in retain_failed_exes {
+                    current_exes.insert(p);
                 }
                 self.synced_authorized_storage_paths = current_exes;
             }
         }
+        if !storage_errors.is_empty() {
+            anyhow::bail!(
+                "guarded inode storage sync had {} error(s): {}",
+                storage_errors.len(),
+                storage_errors.join("; ")
+            );
+        }
+        Ok(())
     }
 
     /// Reconcile the kernel's protected-pid set with `want`: push pids that are
@@ -349,19 +494,26 @@ impl Loaded {
     /// so `lsm/bpf_map` denies unauthorized write access from non-agent processes.
     pub fn populate_owned_map_ids(ebpf: &mut aya::Ebpf) -> usize {
         let mut ids: Vec<u32> = Vec::new();
-        for (_, map) in ebpf.maps() {
-            if let Ok(info) = map_data(map).info() {
-                ids.push(info.id());
+        for (name, map) in ebpf.maps() {
+            match map_data(map).info() {
+                Ok(info) => ids.push(info.id()),
+                Err(e) => log::warn!("warden_owned_maps: failed to query map id for {name}: {e}"),
             }
         }
         let mut inserted = 0usize;
         if let Some(m) = ebpf.map_mut("warden_owned_maps") {
-            if let Ok(mut hm) = aya::maps::HashMap::<_, u32, u32>::try_from(m) {
-                for id in ids {
-                    if hm.insert(id, 1u32, 0).is_ok() {
-                        inserted += 1;
+            match aya::maps::HashMap::<_, u32, u32>::try_from(m) {
+                Ok(mut hm) => {
+                    for id in ids {
+                        match hm.insert(id, 1u32, 0) {
+                            Ok(()) => inserted += 1,
+                            Err(e) => {
+                                log::warn!("warden_owned_maps: failed to register map id {id}: {e}")
+                            }
+                        }
                     }
                 }
+                Err(e) => log::warn!("warden_owned_maps: map handle type mismatch: {e}"),
             }
         }
         inserted
@@ -379,9 +531,16 @@ impl Loaded {
             match self.runtime_cfg.get(&slot, 0) {
                 Ok(actual) if actual != expected => {
                     drifts.push((slot, expected, actual));
-                    let _ = self.runtime_cfg.set(slot, expected, 0);
+                    if let Err(e) = self.runtime_cfg.set(slot, expected, 0) {
+                        log::error!(
+                            "runtime_cfg: failed to restore drifted slot {slot} to {expected}: {e}"
+                        );
+                    }
                 }
-                _ => {}
+                Ok(_) => {}
+                Err(e) => {
+                    log::warn!("runtime_cfg: failed to read slot {slot} during drift check: {e}");
+                }
             }
         }
         drifts
@@ -436,7 +595,7 @@ impl Loaded {
     pub fn sync_protected_prioritized(&mut self, ordered: &[u32]) -> anyhow::Result<usize> {
         const PROTECTED_PIDS_MAX: usize = 4096;
         let want: BTreeSet<u32> = ordered.iter().copied().collect();
-        let have: BTreeSet<u32> = self.protected_pids.keys().filter_map(|k| k.ok()).collect();
+        let mut have: BTreeSet<u32> = self.protected_pids.keys().filter_map(|k| k.ok()).collect();
         for pid in have.difference(&want) {
             let _ = self.protected_pids.remove(pid);
         }
@@ -457,6 +616,7 @@ impl Loaded {
                 continue;
             }
             self.protected_pids.insert(pid, 1u8, 0)?;
+            have.insert(pid);
             live_at_start += 1;
             added += 1;
         }

@@ -919,8 +919,10 @@ fn from_broker_opens_map_descriptors_and_fails_cleanly_on_non_bpf_fds() {
     let fds: Vec<OwnedFd> = (0..BROKER_REQUIRED_MAP_COUNT)
         .map(|i| temp_owned_fd(&format!("nonbpf{i}")))
         .collect();
+    let mut meta = broker_meta_for_tests(required_broker_mask());
+    meta.expected_bpf.map_identity.complete = true;
     let err = Loaded::from_broker(
-        broker_meta_for_tests(required_broker_mask()),
+        meta,
         MapFdBundle {
             present_mask: required_broker_mask(),
             fds,
@@ -934,4 +936,62 @@ fn from_broker_opens_map_descriptors_and_fails_cleanly_on_non_bpf_fds() {
         text.contains("reconstructing map events from broker fd"),
         "{text}"
     );
+}
+
+#[test]
+fn h04_root_pid_namespace_tgid_prefers_leftmost_nstgid_only_with_init_ns_procfs() {
+    let status = "Name:\twarden\nNSpid:\t42\t7\nNStgid:\t9001\t42\nUid:\t0\t0\t0\t0\n";
+    assert_eq!(
+        root_pid_namespace_tgid_from_status(status, 42, false, true)
+            .expect("parse host tgid through init-ns procfs"),
+        9001,
+        "with procfs proven mounted in the init PID namespace, the leftmost NStgid field is the host TGID"
+    );
+}
+
+#[test]
+fn h04_private_container_procfs_nstgid_never_becomes_host_tgid() {
+    // Inside a container with its own procfs mount, NStgid has a single
+    // namespace-local field (e.g. 1 or 17). It must never be published as the
+    // host TGID even though the process is outside the init PID namespace.
+    for private in [
+        "Name:\twarden\nNStgid:\t1\n",
+        "Name:\twarden\nNStgid:\t17\n",
+    ] {
+        let err = root_pid_namespace_tgid_from_status(private, 1, false, false)
+            .expect_err("private-container NStgid must fail closed");
+        assert!(
+            format!("{err:#}").contains("private procfs"),
+            "diagnostic must identify private procfs: {err:#}"
+        );
+    }
+
+    // Even if the procfs superblock is in the init PID namespace, a single
+    // NStgid field proves no ancestor namespace and must be rejected.
+    assert!(root_pid_namespace_tgid_from_status("NStgid:\t42\n", 42, false, true).is_err());
+    // The rightmost field must match this process's own TGID.
+    assert!(root_pid_namespace_tgid_from_status("NStgid:\t9001\t99\n", 42, false, true).is_err());
+    // A zero leftmost field is an unresolvable host identity.
+    assert!(root_pid_namespace_tgid_from_status("NStgid:\t0\t42\n", 42, false, true).is_err());
+}
+
+#[test]
+fn h04_missing_or_invalid_nstgid_falls_back_only_in_init_pid_ns() {
+    assert_eq!(
+        root_pid_namespace_tgid_from_status("Name:\tw\nNSpid:\t42\n", 42, true, true)
+            .expect("init namespace fallback"),
+        42,
+        "init PID namespace may use process::id() when NStgid is unavailable"
+    );
+    assert_eq!(
+        root_pid_namespace_tgid_from_status("NStgid:\t0\n", 42, true, false)
+            .expect("zero fallback"),
+        42
+    );
+    for bad in ["Name:\tw\n", "NStgid:\tnot-a-number\n", "NStgid:\t0\n"] {
+        assert!(
+            root_pid_namespace_tgid_from_status(bad, 42, false, true).is_err(),
+            "outside the init PID namespace an unresolvable NStgid must fail closed: {bad:?}"
+        );
+    }
 }

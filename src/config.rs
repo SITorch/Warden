@@ -2425,9 +2425,10 @@ pub fn resolve_uplink_names(
         if classify_uplink(&url) != UplinkTarget::Name {
             continue;
         }
+        let safe_url = crate::safe_log::redact_url_for_display(&url);
         let Some(host) = url_host(&url) else {
             notes.push(format!(
-                "warden: {label} uplink {url} — no host could be read out of this URL, so its \
+                "warden: {label} uplink {safe_url} — no host could be read out of this URL, so its \
                  address could not be classified; the key and the finding payloads ride that \
                  path in the clear"
             ));
@@ -2465,7 +2466,7 @@ pub fn resolve_uplink_names(
             .collect::<Vec<_>>();
         if !public.is_empty() && !attested {
             anyhow::bail!(
-                "{label}.url ({url}) is cleartext HTTP to a PUBLICLY ROUTABLE address: {host} \
+                "{label}.url ({safe_url}) is cleartext HTTP to a PUBLICLY ROUTABLE address: {host} \
                  resolved to {described}. Warden sends `X-API-Key` and, in every finding, \
                  command lines, executable paths and pids — all unencrypted on that path. This \
                  is the same refusal Warden already makes for a URL written as an IP literal; \
@@ -2694,6 +2695,12 @@ fn default_mount_suppress_exempt_sources() -> Vec<String> {
         "/dev/sd",
         "/dev/nvme",
         "/dev/vd",
+        "/dev/xvd",
+        "/dev/hd",
+        "/dev/mmcblk",
+        "/dev/md",
+        "/dev/loop",
+        "/dev/disk/",
         "/dev/mapper",
         "/dev/dm-",
         "/dev/mem",
@@ -2703,6 +2710,11 @@ fn default_mount_suppress_exempt_sources() -> Vec<String> {
         "/run/docker.sock",
         "/var/run/containerd",
         "/run/containerd",
+        "/run/crio",
+        "/var/run/crio",
+        "/run/podman",
+        "/var/run/podman",
+        "/run/cri-dockerd.sock",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -3191,11 +3203,18 @@ impl Config {
             crate::secure_fs::TrustPolicy::config(),
         )
         .map_err(|e| anyhow::anyhow!("reading config {}: {e:#}", path.display()))?;
-        let cfg: Config = toml::from_str(&text).map_err(|e| toml_parse_error(path, &text, &e))?;
+        Self::parse_str(path, &text)
+    }
+
+    /// Parse and validate a config from an already-read trusted text buffer,
+    /// avoiding a second path-based open (TOCTOU) when callers already opened
+    /// the descriptor via `secure_fs` (R29-T3-08).
+    pub fn parse_str(path: &Path, text: &str) -> anyhow::Result<Self> {
+        let cfg: Config = toml::from_str(text).map_err(|e| toml_parse_error(path, text, &e))?;
         cfg.validate()
             .map_err(|e| anyhow::anyhow!("invalid config {}: {e}", path.display()))?;
         let mut cfg = cfg;
-        cfg.unread_keys = unread_keys(&cfg, &text);
+        cfg.unread_keys = unread_keys(&cfg, text);
         Ok(cfg)
     }
 
@@ -3214,6 +3233,61 @@ impl Config {
     ///
     /// SIGHUP reload keeps the previous config on error (main.rs), so a bad
     /// edit cannot silently disable a running guard.
+    /// R38-T3-02: Validate that a configured policy path is non-empty, trimmed,
+    /// absolute, deeper than `/`, contains no NUL bytes, and has no `..` traversal.
+    fn validate_clean_abs_path(field: &str, raw: &str) -> anyhow::Result<()> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed != raw
+            || !raw.starts_with('/')
+            || raw == "/"
+            || raw.contains('\0')
+            || std::path::Path::new(raw)
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            anyhow::bail!(
+            "{field} ({raw:?}) must be a clean absolute path deeper than '/' with no surrounding whitespace, NUL bytes, or '..' segments"
+        );
+        }
+        Ok(())
+    }
+
+    /// R38-T3-04: Validate a DNS pin policy entry (`example.com` or `*.example.com`).
+    fn validate_dns_pin_pattern(field: &str, raw: &str) -> anyhow::Result<()> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed != raw
+            || raw.len() > 253
+            || raw
+                .bytes()
+                .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        {
+            anyhow::bail!(
+            "{field} ({raw:?}) must be a non-empty trimmed ASCII hostname or '*.domain' wildcard with no whitespace or control bytes"
+        );
+        }
+        let host = raw.strip_prefix("*.").unwrap_or(raw);
+        if host.is_empty() || host.contains('*') || host.starts_with('.') || host.ends_with('.') {
+            anyhow::bail!(
+            "{field} ({raw:?}) has invalid wildcard or dot placement (only a single leading '*.' is allowed)"
+        );
+        }
+        for label in host.split('.') {
+            if label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                anyhow::bail!("{field} ({raw:?}) contains invalid DNS label {label:?}");
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.schema_version != CURRENT_SCHEMA_VERSION {
             anyhow::bail!(
@@ -3247,11 +3321,28 @@ impl Config {
                 self.c2_rules.max_jitter
             );
         }
+        if self.c2_rules.max_interval_secs == 0 {
+            anyhow::bail!("c2_rules.max_interval_secs must be > 0");
+        }
         if self.c2_rules.min_interval_secs > self.c2_rules.max_interval_secs {
             anyhow::bail!(
                 "c2_rules.min_interval_secs ({}) must be <= c2_rules.max_interval_secs ({})",
                 self.c2_rules.min_interval_secs,
                 self.c2_rules.max_interval_secs
+            );
+        }
+        // R38-T3-01: Enforce valid C2 beaconing detection thresholds.
+        if self.c2_rules.min_dials < 3 || self.c2_rules.min_dials >= self.c2_rules.max_history {
+            anyhow::bail!(
+                "c2_rules.min_dials ({}) must be >= 3 and < c2_rules.max_history ({})",
+                self.c2_rules.min_dials,
+                self.c2_rules.max_history
+            );
+        }
+        if self.c2_rules.window_secs < 60 {
+            anyhow::bail!(
+                "c2_rules.window_secs ({}) must be >= 60",
+                self.c2_rules.window_secs
             );
         }
         if self.c2_rules.max_actors == 0 || self.c2_rules.max_actors > 100_000 {
@@ -3342,21 +3433,10 @@ impl Config {
                 );
             }
             if let Some(exe) = &g.authorized_exe {
-                let trimmed = exe.trim();
-                if trimmed.is_empty()
-                    || trimmed != exe
-                    || !trimmed.starts_with('/')
-                    || trimmed == "/"
-                {
-                    anyhow::bail!(
-                        "enforce.guarded_files[{index}] ({}) has authorized_exe = {exe:?}: it must \
-                         be an absolute file path with no surrounding whitespace. It is stat()ed to \
-                         a (dev, ino) key and compared against `task->mm->exe_file`, so a relative \
-                         path, whitespace, an empty string or '/' can never name the one binary the \
-                         policy permits (and would fail closed at runtime instead of at --check).",
-                        g.path
-                    );
-                }
+                Self::validate_clean_abs_path(
+                    &format!("enforce.guarded_files[{index}].authorized_exe"),
+                    exe,
+                )?;
             }
         }
 
@@ -3364,6 +3444,17 @@ impl Config {
         // would make the risk column read clean while the operator believed it
         // was armed. Reject the document instead of guessing a bit position.
         if self.credential_detection.enabled {
+            // R38-T3-03: Require non-zero correlation window and thread tracking cap.
+            if self.credential_detection.attempt_correlation_window_secs < 1 {
+                anyhow::bail!(
+                    "credential_detection.attempt_correlation_window_secs must be >= 1 when credential_detection.enabled = true"
+                );
+            }
+            if self.credential_detection.attempt_max_threads < 1 {
+                anyhow::bail!(
+                    "credential_detection.attempt_max_threads must be >= 1 when credential_detection.enabled = true"
+                );
+            }
             for (index, name) in self
                 .credential_detection
                 .sensitive_capabilities
@@ -3384,14 +3475,10 @@ impl Config {
         // valid intent. The kernel map has no permission to read file contents:
         // only the mask and the (dev, ino) identity are ever sent to BPF.
         for (index, s) in self.sensitive_files.files.iter().enumerate() {
-            if s.path.trim().is_empty() || !s.path.starts_with('/') || s.path == "/" {
-                anyhow::bail!(
-                    "sensitive_files.files[{index}].path ({:?}) is not an absolute file path: \
-                     it is stat()ed to a (dev, ino) key, so '/' or a relative path cannot name a \
-                     usable sensitive file.",
-                    s.path
-                );
-            }
+            Self::validate_clean_abs_path(
+                &format!("sensitive_files.files[{index}].path"),
+                &s.path,
+            )?;
             if s.intents.is_empty() {
                 anyhow::bail!(
                     "sensitive_files.files[{index}].intents is empty: the rule would install a \
@@ -3429,30 +3516,17 @@ impl Config {
         // paths, so a relative one matches nothing and "/" would make every
         // exec on the host look staged — a flooded spool, not a defence.
         for (index, prefix) in self.exec_rules.untrusted_exe_prefixes.iter().enumerate() {
-            if prefix.trim().is_empty() || !prefix.starts_with('/') || prefix == "/" {
-                anyhow::bail!(
-                    "exec_rules.untrusted_exe_prefixes[{index}] ({prefix:?}) is not a usable \
-                     directory prefix: it must be an absolute path deeper than /, because the \
-                     rule matches it against resolved executable paths. A relative prefix \
-                     matches nothing and / flags every exec on the host. Remove the entry, or \
-                     set untrusted_exe_prefixes = [] to disable the rule.",
-                );
-            }
+            Self::validate_clean_abs_path(
+                &format!("exec_rules.untrusted_exe_prefixes[{index}] directory prefix"),
+                prefix,
+            )?;
         }
 
         // W2K-18: this list is the authorization, so an entry that can never equal a
         // `/proc/<pid>/exe` target does not narrow the rule — it quietly retires it,
         // which is worse than a config error.
         for (index, exe) in self.bpf_rules.allow_loader_exes.iter().enumerate() {
-            if exe.trim().is_empty() || !exe.starts_with('/') || exe == "/" {
-                anyhow::bail!(
-                    "bpf_rules.allow_loader_exes[{index}] ({exe:?}) is not a usable executable \
-                     path: it is compared against /proc/<pid>/exe, so it must be an absolute \
-                     path to a file. Leave the list empty to keep name-only (comm) \
-                     authorization — which --check reports on every run — or name the real \
-                     path (e.g. /usr/sbin/bpftool).",
-                );
-            }
+            Self::validate_clean_abs_path(&format!("bpf_rules.allow_loader_exes[{index}]"), exe)?;
         }
 
         // W2K-30a: same trap as the loader list two blocks above. This field exists
@@ -3460,15 +3534,10 @@ impl Config {
         // equal a `/proc/<pid>/exe` target does not narrow the rule — it retires it
         // while still reading as pinned identity.
         for (index, exe) in self.cred_rules.expected_privilege_exes.iter().enumerate() {
-            if exe.trim().is_empty() || !exe.starts_with('/') || exe == "/" {
-                anyhow::bail!(
-                    "cred_rules.expected_privilege_exes[{index}] ({exe:?}) is not a usable \
-                     executable path: it is compared against /proc/<pid>/exe, so it must be an \
-                     absolute path to a file. Leave the list empty to keep name-plus-path \
-                     agreement (which --check reports on every run) or name the real path \
-                     (e.g. /usr/bin/sudo).",
-                );
-            }
+            Self::validate_clean_abs_path(
+                &format!("cred_rules.expected_privilege_exes[{index}]"),
+                exe,
+            )?;
         }
 
         // A target that names nothing (or names only a blank string) can never
@@ -3660,8 +3729,8 @@ impl Config {
                     ("tls_cert_file", cert),
                     ("tls_key_file", key),
                 ] {
-                    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-                    let _parent = crate::secure_fs::open_secure_parent(
+                    use std::os::unix::fs::MetadataExt;
+                    let parent = crate::secure_fs::open_secure_parent(
                         path,
                         crate::secure_fs::TrustPolicy::config(),
                     )
@@ -3671,22 +3740,17 @@ impl Config {
                             path.display()
                         )
                     })?;
-                    let sym_meta = std::fs::symlink_metadata(path).with_context(|| {
-                        format!("cannot lstat bridge.{label} ({})", path.display())
-                    })?;
-                    if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
-                        anyhow::bail!(
-                            "bridge.{label} ({}) must be a regular file, not a symlink or special file",
+                    let opened = crate::secure_fs::open_trusted_read_in(
+                        &parent,
+                        path,
+                        crate::secure_fs::TrustPolicy::config(),
+                    )
+                    .with_context(|| {
+                        format!(
+                            "bridge.{label} ({}) failed secure openat validation",
                             path.display()
-                        );
-                    }
-                    let opened = std::fs::OpenOptions::new()
-                        .read(true)
-                        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-                        .open(path)
-                        .with_context(|| {
-                            format!("bridge.{label} ({}) is not readable", path.display())
-                        })?;
+                        )
+                    })?;
                     let fd_meta = opened.metadata().with_context(|| {
                         format!("cannot fstat bridge.{label} ({})", path.display())
                     })?;
@@ -3753,7 +3817,7 @@ impl Config {
                      WireGuard/Tailscale address counts), or, if this address really does \
                      sit inside a network you protect, set bridge.allow_public_plaintext \
                      = true and treat that as an attestation, not a transport.",
-                    b.url
+                    crate::safe_log::redact_url_for_display(&b.url)
                 );
             }
         }
@@ -3820,8 +3884,8 @@ impl Config {
                     ("tls_cert_file", cert),
                     ("tls_key_file", key),
                 ] {
-                    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-                    let _parent = crate::secure_fs::open_secure_parent(
+                    use std::os::unix::fs::MetadataExt;
+                    let parent = crate::secure_fs::open_secure_parent(
                         path,
                         crate::secure_fs::TrustPolicy::config(),
                     )
@@ -3831,22 +3895,17 @@ impl Config {
                             path.display()
                         )
                     })?;
-                    let sym_meta = std::fs::symlink_metadata(path).with_context(|| {
-                        format!("cannot lstat heartbeat.{label} ({})", path.display())
-                    })?;
-                    if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
-                        anyhow::bail!(
-                            "heartbeat.{label} ({}) must be a regular file, not a symlink or special file",
+                    let opened = crate::secure_fs::open_trusted_read_in(
+                        &parent,
+                        path,
+                        crate::secure_fs::TrustPolicy::config(),
+                    )
+                    .with_context(|| {
+                        format!(
+                            "heartbeat.{label} ({}) failed secure openat validation",
                             path.display()
-                        );
-                    }
-                    let opened = std::fs::OpenOptions::new()
-                        .read(true)
-                        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-                        .open(path)
-                        .with_context(|| {
-                            format!("heartbeat.{label} ({}) is not readable", path.display())
-                        })?;
+                        )
+                    })?;
                     let fd_meta = opened.metadata().with_context(|| {
                         format!("cannot fstat heartbeat.{label} ({})", path.display())
                     })?;
@@ -3899,7 +3958,7 @@ impl Config {
                      Point it at a loopback or private-network collector, use https:// with \
                      mTLS, or set heartbeat.allow_public_plaintext = true if that path is \
                      protected by something Warden cannot see.",
-                    h.url
+                    crate::safe_log::redact_url_for_display(&h.url)
                 );
             }
         }
@@ -4045,6 +4104,13 @@ impl Config {
                 );
             }
         }
+        // R38-T3-04: Validate dpi.dns_pin_deny and dpi.dns_pin_allow hostname/wildcard patterns.
+        for (i, pat) in self.dpi.dns_pin_deny.iter().enumerate() {
+            Self::validate_dns_pin_pattern(&format!("dpi.dns_pin_deny[{i}]"), pat)?;
+        }
+        for (i, pat) in self.dpi.dns_pin_allow.iter().enumerate() {
+            Self::validate_dns_pin_pattern(&format!("dpi.dns_pin_allow[{i}]"), pat)?;
+        }
         if self.dpi.dns_pin_enforce && (!self.egress.enabled || !self.egress.arm) {
             anyhow::bail!(
                 "dpi.dns_pin_enforce = true requires [egress] enabled = true and arm = true"
@@ -4064,6 +4130,15 @@ impl Config {
             }
         }
         if self.cloud_control.enabled {
+            // R24-T1-02: Fail closed on non-enterprise builds instead of silently
+            // disabling cloud control-plane sync, replay protection, and shun enforcement.
+            #[cfg(not(feature = "enterprise"))]
+            {
+                anyhow::bail!(
+                    "cloud_control.enabled = true requires a build compiled with `--features enterprise`"
+                );
+            }
+            #[cfg(feature = "enterprise")]
             if self.bridge.is_none() {
                 anyhow::bail!("cloud_control.enabled = true requires [bridge] url and api_key");
             }

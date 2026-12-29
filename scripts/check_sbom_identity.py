@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -226,8 +227,11 @@ def load_cargo_lock_detailed(
         # Cargo lockfile v3 stores checksums in [metadata]; support it too.
         if not checksums:
             metadata = document.get("metadata") or {}
+            # R42-T3-04: Match exact token boundaries (`checksum <name> <version> ...`)
+            # so `foo 1.0` cannot match `foo 1.0.1` or `foo 1.0-alpha`.
+            exact_prefix = f"checksum {name} {version} "
             for key, value in metadata.items():
-                if key.startswith("checksum ") and f" {name} {version}" in key:
+                if key.startswith(exact_prefix) or key == f"checksum {name} {version}":
                     if isinstance(value, str) and value:
                         checksums["SHA256"] = value.strip().lower()
                     break
@@ -270,17 +274,112 @@ def native_artifact_mappings(binary: Path, sbom_path: Path) -> list[str]:
         if str(package.get("SPDXID") or "").startswith("SPDXRef-native-")
         and package.get("name")
     }
-    result = subprocess.run(
-        ["ldd", str(binary)],
+    # R42-T3-06: Use static ELF inspection (`readelf -d` for DT_NEEDED) +
+    # `ldconfig -p` cache lookup instead of invoking `ldd` on the target binary.
+    needed_proc = subprocess.run(
+        ["readelf", "-d", str(binary)],
         check=True,
         capture_output=True,
         text=True,
     )
+    needed_names: list[str] = []
+    for line in needed_proc.stdout.splitlines():
+        if "(NEEDED)" in line and "[" in line and "]" in line:
+            soname = line.split("[", 1)[1].split("]", 1)[0].strip()
+            if soname:
+                needed_names.append(soname)
+    ldconfig_proc = subprocess.run(
+        ["ldconfig", "-p"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    header_proc = subprocess.run(
+        ["readelf", "-h", str(binary)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    machine = ""
+    for line in header_proc.stdout.splitlines():
+        if line.strip().startswith("Machine:"):
+            machine = line.split(":", 1)[1].strip().lower()
+            break
+    preferred_tags: tuple[str, ...]
+    if "x86-64" in machine or "amd x86-64" in machine:
+        preferred_tags = ("x86-64",)
+    elif "aarch64" in machine:
+        preferred_tags = ("aarch64",)
+    else:
+        preferred_tags = ()
+    # `ldconfig -p` lists every multilib variant (for example x32 before
+    # x86-64 on some hosts). L6-04: parse the complete parenthesized tag group
+    # (tags may contain whitespace) and fail closed if multiple cache entries
+    # exist without an unambiguous match for the target binary's architecture.
+    cache_entries = parse_ldconfig_cache(ldconfig_proc.stdout)
+    cache_paths: dict[str, str] = {}
+    for soname in needed_names:
+        entries = cache_entries.get(soname)
+        if entries:
+            cache_paths[soname] = select_ldconfig_path(soname, entries, preferred_tags)
     return [
-        f"{native_ids[name]}={path}"
-        for name, path in ldd_native_paths(result.stdout).items()
-        if name in native_ids
+        f"{native_ids[name]}={cache_paths[name]}"
+        for name in needed_names
+        if name in native_ids and name in cache_paths
     ]
+
+
+LDCONFIG_ENTRY = re.compile(r"^\s*(\S+)\s+\(([^)]*)\)\s*=>\s*(\S+)\s*$")
+
+
+def parse_ldconfig_cache(output: str) -> dict[str, list[tuple[frozenset[str], str]]]:
+    """Parse ``ldconfig -p`` lines into soname -> [(tag tokens, path), ...].
+
+    The full ``(...)`` group is captured before ``=>`` so multi-tag entries
+    such as ``(libc6, x86-64)`` are never truncated at the first whitespace.
+    """
+    cache_entries: dict[str, list[tuple[frozenset[str], str]]] = {}
+    for line in output.splitlines():
+        match = LDCONFIG_ENTRY.match(line)
+        if not match:
+            continue
+        soname, raw_tags, lib_path = match.groups()
+        if not lib_path.startswith("/"):
+            continue
+        tags = frozenset(
+            token.lower() for token in re.split(r"[,\s]+", raw_tags) if token
+        )
+        cache_entries.setdefault(soname, []).append((tags, lib_path))
+    return cache_entries
+
+
+def select_ldconfig_path(
+    soname: str,
+    entries: list[tuple[frozenset[str], str]],
+    preferred_tags: tuple[str, ...],
+) -> str:
+    """Choose one cache path, failing closed on unresolved multilib ambiguity."""
+    if len(entries) == 1:
+        return entries[0][1]
+    matches = sorted(
+        {
+            lib_path
+            for tags, lib_path in entries
+            if preferred_tags and all(tag.lower() in tags for tag in preferred_tags)
+        }
+    )
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise IdentityError(
+            f"ldconfig cache has {len(entries)} entries for {soname} and none match "
+            f"target architecture tags {preferred_tags or ('<unknown>',)}: "
+            f"{[lib_path for _tags, lib_path in entries]}"
+        )
+    raise IdentityError(
+        f"ldconfig cache has multiple matching paths for {soname} "
+        f"({preferred_tags}): {matches}"
+    )
 
 
 def load_artifacts(mappings: list[str], sbom_path: Path) -> dict[Identity, Authoritative]:
@@ -303,6 +402,9 @@ def load_artifacts(mappings: list[str], sbom_path: Path) -> dict[Identity, Autho
         artifact_path = Path(raw_path).resolve()
         digest = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
         identity = identity_of(package)
+        # R42-T3-05: Fail closed on duplicate --artifact identity instead of silently overwriting.
+        if identity in index:
+            raise IdentityError(f"duplicate --artifact identity for {spdx_id!r}")
         index[identity] = Authoritative({"SHA256": digest}, f"file:{raw_path}")
     return index
 

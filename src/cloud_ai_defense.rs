@@ -52,11 +52,20 @@ pub fn analyze_cloud_ai_threat(
 ) -> Option<ModernThreatSignal> {
     let cmd_l = proc.cmdline.as_deref().unwrap_or("").to_ascii_lowercase();
     let comm_l = proc.comm.to_ascii_lowercase();
+    let exe_base_l = exe_basename_lower(proc);
 
     // 1. Kubernetes & Cloud-Native credential / token / API server exploitation
     if !cmd_l.is_empty() {
         if cmd_l.contains("/var/run/secrets/kubernetes.io/serviceaccount")
             || cmd_l.contains("/run/secrets/kubernetes.io/serviceaccount")
+            || cmdline_has_canonical_path_substr(
+                &cmd_l,
+                "/var/run/secrets/kubernetes.io/serviceaccount",
+            )
+            || cmdline_has_canonical_path_substr(
+                &cmd_l,
+                "/run/secrets/kubernetes.io/serviceaccount",
+            )
             || (cmd_l.contains("kubectl")
                 && cmd_l.contains("secret")
                 && (cmd_l.contains("get ") || cmd_l.contains("describe ")))
@@ -104,7 +113,7 @@ pub fn analyze_cloud_ai_threat(
         let hn = name.to_ascii_lowercase();
         AI_AGENT_RUNTIMES.iter().any(|rt| hn.contains(rt))
     });
-    if has_ai_ancestor && is_sensitive_agent_action(&comm_l, &cmd_l) {
+    if has_ai_ancestor && is_sensitive_agent_action(&comm_l, &exe_base_l, &cmd_l) {
         return Some(ModernThreatSignal {
             id: "ai_agent_sandbox_breakout",
             category: "ai_agent_security",
@@ -121,9 +130,7 @@ pub fn analyze_cloud_ai_threat(
             return false;
         };
         let hn = name.to_ascii_lowercase();
-        PACKAGE_MANAGERS
-            .iter()
-            .any(|pm| hn == *pm || hn.starts_with(pm))
+        is_pkg_manager_name(&hn)
     });
     if has_pkg_ancestor && is_supply_chain_hook_abuse(&cmd_l) {
         return Some(ModernThreatSignal {
@@ -139,33 +146,125 @@ pub fn analyze_cloud_ai_threat(
     None
 }
 
-fn is_sensitive_agent_action(comm_l: &str, cmd_l: &str) -> bool {
+fn exe_basename_lower(proc: &ProcessInfo) -> String {
+    let raw = proc.exe.as_deref().unwrap_or("");
+    let cleaned = raw.strip_suffix(" (deleted)").unwrap_or(raw);
+    cleaned
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn is_pkg_manager_name(name_l: &str) -> bool {
+    PACKAGE_MANAGERS.iter().any(|pm| {
+        name_l == *pm
+            || name_l.strip_prefix(pm).is_some_and(|rest| {
+                rest.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '-' || c == '_')
+            })
+    })
+}
+
+fn cmdline_has_canonical_path_substr(cmd_l: &str, needle: &str) -> bool {
+    for tok in cmd_l.split(|c: char| {
+        c.is_whitespace() || matches!(c, '=' | ':' | '\'' | '\"' | ';' | '|' | '&')
+    }) {
+        if tok.contains('/') {
+            let canon = crate::detect::canonicalize_lexical_path(tok);
+            if canon.contains(needle) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_pipe_to_shell(cmd_l: &str) -> bool {
+    for part in cmd_l.split('|').skip(1) {
+        let first = part
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_matches(|c| matches!(c, '\'' | '"' | ';' | ')' | '`'));
+        let base = first.rsplit('/').next().unwrap_or(first);
+        if matches!(base, "sh" | "bash" | "dash" | "zsh") {
+            return true;
+        }
+    }
+    false
+}
+
+/// R41-T2-04: Canonicalize path-like tokens in a lowercased command line so
+/// non-canonical paths like `/etc//shadow` or `/etc/foo/../shadow` cannot evade
+/// substring checks.
+fn canonicalize_cmd_paths(cmd_l: &str) -> String {
+    let mut out = String::with_capacity(cmd_l.len());
+    for (idx, tok) in cmd_l.split_whitespace().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        let trimmed = tok.trim_matches(|c| matches!(c, '"' | '\'' | ';' | ',' | '(' | ')'));
+        if trimmed.contains('/') {
+            if let Some((k, v)) = trimmed.split_once('=') {
+                if v.starts_with('/') || v.contains('/') {
+                    out.push_str(k);
+                    out.push('=');
+                    out.push_str(&crate::detect::canonicalize_lexical_path(v));
+                } else {
+                    out.push_str(trimmed);
+                }
+            } else {
+                out.push_str(&crate::detect::canonicalize_lexical_path(trimmed));
+            }
+        } else {
+            out.push_str(tok);
+        }
+    }
+    out
+}
+
+fn is_sensitive_agent_action(comm_l: &str, exe_base_l: &str, cmd_l: &str) -> bool {
+    let canon_cmd = canonicalize_cmd_paths(cmd_l);
     let secret_read = cmd_l.contains(".ssh/id_")
+        || canon_cmd.contains(".ssh/id_")
         || cmd_l.contains(".aws/credentials")
+        || canon_cmd.contains(".aws/credentials")
         || cmd_l.contains(".kube/config")
+        || canon_cmd.contains(".kube/config")
         || cmd_l.contains("/etc/shadow")
+        || canon_cmd.contains("/etc/shadow")
         || cmd_l.contains("github_token")
         || cmd_l.contains("aws_secret_access_key");
-    let net_exfil = matches!(comm_l, "curl" | "wget" | "nc" | "ncat" | "socat")
-        && (cmd_l.contains(" -d ")
+    let is_net_tool = matches!(comm_l, "curl" | "wget" | "nc" | "ncat" | "socat")
+        || matches!(exe_base_l, "curl" | "wget" | "nc" | "ncat" | "socat");
+    let net_exfil = is_net_tool
+        && (cmd_l.contains(" -d")
             || cmd_l.contains("--data")
             || cmd_l.contains("-f ")
             || cmd_l.contains("post")
-            || cmd_l.contains("| sh")
-            || cmd_l.contains("| bash"));
-    let interactive_shell = matches!(comm_l, "sh" | "bash" | "zsh" | "dash")
-        && (cmd_l.contains("/dev/tcp/") || cmd_l.contains(" -i ") || secret_read);
+            || has_pipe_to_shell(cmd_l));
+    let is_shell = matches!(comm_l, "sh" | "bash" | "zsh" | "dash")
+        || matches!(exe_base_l, "sh" | "bash" | "zsh" | "dash");
+    let interactive_shell = is_shell
+        && (cmd_l.contains("/dev/tcp/")
+            || canon_cmd.contains("/dev/tcp/")
+            || cmd_l.contains(" -i ")
+            || secret_read);
     secret_read || net_exfil || interactive_shell
 }
 
 fn is_supply_chain_hook_abuse(cmd_l: &str) -> bool {
+    // R41-T2-03 & R41-T2-04: Reuse has_pipe_to_shell() and canonicalize path tokens.
+    let canon_cmd = canonicalize_cmd_paths(cmd_l);
     cmd_l.contains("/dev/tcp/")
+        || canon_cmd.contains("/dev/tcp/")
         || cmd_l.contains("aws_secret_access_key")
         || cmd_l.contains("github_token")
         || cmd_l.contains("npm_token")
         || cmd_l.contains(".ssh/id_")
+        || canon_cmd.contains(".ssh/id_")
         || ((cmd_l.contains("curl ") || cmd_l.contains("wget "))
-            && (cmd_l.contains("| sh") || cmd_l.contains("| bash") || cmd_l.contains("--data")))
+            && (has_pipe_to_shell(cmd_l) || cmd_l.contains("--data")))
 }
 
 /// Detect silent file access or modification of Kubernetes tokens, cloud
@@ -179,7 +278,8 @@ pub fn analyze_cloud_ai_file_access(
     if path.is_empty() {
         return None;
     }
-    let p_l = path.to_ascii_lowercase();
+    // R30-T3-07: Lexically canonicalize path before matching cloud/AI credential surfaces.
+    let p_l = crate::detect::canonicalize_lexical_path(path).to_ascii_lowercase();
     // W8-M66: Match Kubernetes ServiceAccount paths reachable within the 4-component
     // BPF dentry depth (`kubernetes.io/serviceaccount/token`, `/kubernetes.io/serviceaccount/...`)
     // in addition to the full `/var/run/secrets/kubernetes.io/serviceaccount` prefix.
@@ -221,13 +321,12 @@ pub fn analyze_cloud_ai_file_access(
         });
     }
 
-    let is_pkg_actor = PACKAGE_MANAGERS.iter().any(|pm| comm_l == *pm)
+    let exe_base_l = exe_basename_lower(proc);
+    let is_pkg_actor = is_pkg_manager_name(&comm_l)
+        || is_pkg_manager_name(&exe_base_l)
         || ancestors.iter().any(|h| {
-            h.verified_name().is_some_and(|name| {
-                PACKAGE_MANAGERS
-                    .iter()
-                    .any(|pm| name.eq_ignore_ascii_case(pm))
-            })
+            h.verified_name()
+                .is_some_and(|name| is_pkg_manager_name(&name.to_ascii_lowercase()))
         });
     if is_pkg_actor {
         return Some(ModernThreatSignal {
@@ -292,15 +391,16 @@ pub fn analyze_cloud_imds_connect(
 
     let comm_l = proc.comm.to_ascii_lowercase();
     let exe_l = proc.exe.as_deref().unwrap_or("").to_ascii_lowercase();
+    let exe_base_l = exe_basename_lower(proc);
     let is_ai_or_pkg = AI_AGENT_RUNTIMES
         .iter()
         .any(|rt| comm_l.contains(rt) || exe_l.contains(rt))
-        || PACKAGE_MANAGERS.iter().any(|pm| comm_l == *pm)
+        || is_pkg_manager_name(&comm_l)
+        || is_pkg_manager_name(&exe_base_l)
         || ancestors.iter().any(|h| {
             h.verified_name().is_some_and(|name| {
                 let hn = name.to_ascii_lowercase();
-                AI_AGENT_RUNTIMES.iter().any(|rt| hn.contains(rt))
-                    || PACKAGE_MANAGERS.iter().any(|pm| hn == *pm)
+                AI_AGENT_RUNTIMES.iter().any(|rt| hn.contains(rt)) || is_pkg_manager_name(&hn)
             })
         });
 
@@ -450,36 +550,48 @@ impl ReconBurstTracker {
 }
 
 fn classify_recon_domain(proc: &ProcessInfo) -> u8 {
+    // R41-T2-04: Match both spoofable `proc.comm` and `proc.exe` basename, and
+    // canonicalize path-like tokens in cmdline before sensitive-path matching.
     let comm = proc.comm.to_ascii_lowercase();
+    let exe_base = proc
+        .exe
+        .as_deref()
+        .and_then(|e| e.rsplit('/').next())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let is_tool =
+        |names: &[&str]| names.contains(&comm.as_str()) || names.contains(&exe_base.as_str());
     let cmd = proc.cmdline.as_deref().unwrap_or("").to_ascii_lowercase();
+    let canon_cmd = canonicalize_cmd_paths(&cmd);
     let mut mask = 0u8;
-    if matches!(comm.as_str(), "id" | "whoami" | "groups" | "last")
-        || (comm == "sudo" && cmd.contains("-l"))
+    if is_tool(&["id", "whoami", "groups", "last"])
+        || (is_tool(&["sudo"]) && cmd.contains("-l"))
         || cmd.contains("/etc/passwd")
+        || canon_cmd.contains("/etc/passwd")
         || cmd.contains("/etc/shadow")
+        || canon_cmd.contains("/etc/shadow")
     {
         mask |= RECON_BIT_IDENTITY;
     }
-    if matches!(comm.as_str(), "ip" | "ss" | "netstat" | "ifconfig" | "arp")
+    if is_tool(&["ip", "ss", "netstat", "ifconfig", "arp"])
         || cmd.contains("/proc/net/")
+        || canon_cmd.contains("/proc/net/")
     {
         mask |= RECON_BIT_NETWORK;
     }
-    if matches!(comm.as_str(), "ps" | "env" | "printenv" | "uname") {
+    if is_tool(&["ps", "env", "printenv", "uname"]) {
         mask |= RECON_BIT_PROCESS;
     }
-    if matches!(
-        comm.as_str(),
-        "kubectl" | "docker" | "crictl" | "aws" | "gcloud" | "az"
-    ) {
+    if is_tool(&["kubectl", "docker", "crictl", "aws", "gcloud", "az"]) {
         mask |= RECON_BIT_CLOUD;
     }
-    if (comm == "find" || comm == "ls" || comm == "grep")
+    if is_tool(&["find", "ls", "grep"])
         && (cmd.contains(".key")
             || cmd.contains(".pem")
             || cmd.contains(".env")
             || cmd.contains(".tfstate")
-            || cmd.contains(".ssh"))
+            || cmd.contains(".ssh")
+            || canon_cmd.contains(".ssh"))
     {
         mask |= RECON_BIT_SECRETS;
     }

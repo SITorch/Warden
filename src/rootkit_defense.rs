@@ -70,12 +70,14 @@ fn is_ephemeral_or_deleted_exe(proc: &ProcessInfo) -> bool {
     let Some(exe) = proc.exe.as_deref() else {
         return false;
     };
-    exe.ends_with("(deleted)")
-        || exe.starts_with("/tmp/")
-        || exe.starts_with("/dev/shm/")
-        || exe.starts_with("/var/tmp/")
-        || exe.starts_with("/memfd:")
-        || exe.starts_with("memfd:")
+    if exe.ends_with("(deleted)") || exe.starts_with("memfd:") {
+        return true;
+    }
+    let canon = crate::detect::canonicalize_lexical_path(exe);
+    canon.starts_with("/tmp/")
+        || canon.starts_with("/dev/shm/")
+        || canon.starts_with("/var/tmp/")
+        || canon.starts_with("/memfd:")
 }
 
 fn analyze_bpf_load(finding: &Finding) -> Option<KernelThreatSignal> {
@@ -108,6 +110,27 @@ fn analyze_bpf_load(finding: &Finding) -> Option<KernelThreatSignal> {
             severity: Severity::Critical,
             risk_points: 92,
             rationale: "unapproved process loaded a kprobe/tracepoint/XDP/tracing/LSM/struct_ops eBPF program",
+        });
+    }
+
+    // R28-T1-04: Detect BPFDoor-style SOCKET_FILTER (1) magic-packet implants and
+    // TC/cgroup/writable-tracepoint traffic-hijacking BPF programs (3, 4, 18, 24, 25).
+    if prog_type == 1 {
+        return Some(KernelThreatSignal {
+            indicator: "socket_filter_ebpf_implant_load",
+            mitre_technique: "T1014",
+            severity: Severity::High,
+            risk_points: 84,
+            rationale: "unapproved process loaded a BPF_PROG_TYPE_SOCKET_FILTER program (BPFDoor-style magic-packet C2 vector)",
+        });
+    }
+    if matches!(prog_type, 3 | 4 | 18 | 24 | 25) {
+        return Some(KernelThreatSignal {
+            indicator: "network_or_cgroup_ebpf_hijack_load",
+            mitre_technique: "T1014",
+            severity: Severity::High,
+            risk_points: 86,
+            rationale: "unapproved process loaded a TC/cgroup/writable-tracepoint eBPF program (traffic hijack or policy bypass vector)",
         });
     }
 
@@ -200,6 +223,24 @@ fn analyze_mount_escape(finding: &Finding) -> Option<KernelThreatSignal> {
         .or_else(|| finding.detail.get("source").and_then(|v| v.as_str()))
         .unwrap_or("")
         .to_ascii_lowercase();
+    let fstype = finding
+        .detail
+        .get("fstype")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        fstype.as_str(),
+        "cgroup" | "cgroup2" | "debugfs" | "tracefs" | "securityfs" | "devtmpfs" | "proc" | "sysfs"
+    ) {
+        return Some(KernelThreatSignal {
+            indicator: "container_mount_escape_surface",
+            mitre_technique: "T1611",
+            severity: Severity::Critical,
+            risk_points: 92,
+            rationale: "sensitive kernel filesystem mount exposing container escape surface",
+        });
+    }
 
     if source.contains("cgroup") || source.contains("release_agent") {
         return Some(KernelThreatSignal {
@@ -219,6 +260,8 @@ fn analyze_mount_escape(finding: &Finding) -> Option<KernelThreatSignal> {
             rationale: "mount of sensitive kernel pseudo-filesystem (debugfs/tracefs/securityfs)",
         });
     }
+    let source_c = crate::detect::canonicalize_lexical_path(&source);
+    let source = source_c.as_str();
     if source == "/"
         || source.starts_with("/dev/sd")
         || source.starts_with("/dev/nvme")
@@ -228,6 +271,12 @@ fn analyze_mount_escape(finding: &Finding) -> Option<KernelThreatSignal> {
         || source.starts_with("/dev/mapper/")
         || source.starts_with("/dev/mmcblk")
         || source.starts_with("/dev/loop")
+        || source.starts_with("/dev/disk/")
+        || source.starts_with("/dev/md")
+        || source.starts_with("/dev/hd")
+        || source.starts_with("/dev/nbd")
+        || source.starts_with("/dev/rbd")
+        || source.starts_with("/dev/zvol/")
         || source == "/dev/mem"
         || source == "/dev/kmem"
     {
@@ -266,11 +315,14 @@ fn analyze_self_tamper_ptrace(finding: &Finding) -> Option<KernelThreatSignal> {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let target_exe = finding
+    let target_exe_raw = finding
         .detail
         .get("target_exe")
         .and_then(|v| v.as_str())
-        .unwrap_or("")
+        .unwrap_or("");
+    let target_exe = target_exe_raw
+        .strip_suffix(" (deleted)")
+        .unwrap_or(target_exe_raw)
         .to_ascii_lowercase();
     let target_summary = finding
         .summary

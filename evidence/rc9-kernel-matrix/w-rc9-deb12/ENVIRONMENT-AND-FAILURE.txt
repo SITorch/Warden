@@ -1,0 +1,24 @@
+## guest identity
+uname=Linux w-rc9-deb12 6.1.0-59-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.1.195-1 (2026-12-16) x86_64 GNU/Linux
+PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
+VERSION_ID="12"
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf
+cmdline=BOOT_IMAGE=/boot/vmlinuz-6.1.0-59-amd64 root=UUID=e163ad17-1554-43bb-9cf8-3ae25a3d76c9 ro quiet console=tty1 console=ttyS0
+gcc=gcc (Debian 12.2.0-14+deb12u1) 12.2.0
+libc6_dev=2.36-9+deb12u15
+python3=Python 3.11.2
+
+## first critical LSM attach failure (guard-evidence/warden-final.log)
+[2026-12-21T14:07:40.921Z ERROR warden::loader::attach] endpoint:self_degraded: critical LSM hook warden_guard_bprm_commit on lsm/bprm_committing_creds FAILED to attach (the BPF_PROG_LOAD syscall failed. Verifier output: reg type unsupported for arg#0 function warden_guard_bprm_commit#1795
+
+## verifier rejection summary
+[2026-12-21T14:07:40.921Z ERROR warden::loader::attach] endpoint:self_degraded: critical LSM hook warden_guard_bprm_commit on lsm/bprm_committing_creds FAILED to attach (the BPF_PROG_LOAD syscall failed. Verifier output: reg type unsupported for arg#0 function warden_guard_bprm_commit#1795
+    The sequence of 8193 jumps is too complex.
+    processed 27238 insns (limit 1000000) max_states_per_insn 4 total_states 555 peak_states 540 mark_read 93
+
+## rollback / degraded state
+[2026-12-21T14:07:42.428Z WARN  warden::loader::attach] enforce: incomplete BPF-LSM attachment (0/7 LSM hooks attached (warden_guard_file_mprotect=DETACHED, warden_guard_file_open=DETACHED, warden_guard_file_permission=DETACHED, warden_guard_inode_rename=DETACHED, warden_guard_inode_setattr=DETACHED, warden_guard_inode_unlink=DETACHED, warden_guard_mmap_file=DETACHED); reason: endpoint:self_degraded: critical LSM hook warden_guard_bprm_commit on lsm/bprm_committing_creds FAILED to attach (the BPF_PROG_LOAD syscall failed. Verifier output: reg type unsupported for arg#0 function warden_guard_bprm_commit#1795
+[2026-12-21T14:07:42.474Z WARN  warden::daemon] BPF-LSM enforcing programs NOT attached — running detection-only. The guarded-files policy will be resolved and logged but nothing is denied in-kernel. Enable the `bpf` LSM (add it to the boot `lsm=` list and reboot) to arm enforcement.
+
+## armed refusal (guard-evidence/warden-final.log tail)
+    enforce: arm=true requested but file enforcement is not effective (no BPF-LSM program attached or guarded-inode map unavailable); refusing to write the arm slot because nothing would deny. Check the active `bpf` LSM and kernel CAP_BPF, then restart WARDEN.

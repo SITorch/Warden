@@ -355,9 +355,15 @@ fn drop_bounding_set(
     let bounding_after = read_self_bounding()?;
     let allowed = u64::from(retained[0]) | (u64::from(retained[1]) << 32);
     let forbidden = bounding_after & !allowed;
-    if forbidden != 0 && !tolerated {
-        bail!(
-            "bounding set still carries non-retained capabilities 0x{forbidden:016x} after {context_label}"
+    if forbidden != 0 {
+        if !tolerated {
+            bail!(
+                "bounding set still carries non-retained capabilities 0x{forbidden:016x} after {context_label}"
+            );
+        }
+        // R37-T1-10: Emit visible warning when EPERM without CAP_SETPCAP leaves residual bounding caps.
+        log::warn!(
+            "privilege: bounding set still carries non-retained capabilities 0x{forbidden:016x} after {context_label} (tolerated due to EPERM without CAP_SETPCAP)"
         );
     }
     Ok(bounding_after)
@@ -401,7 +407,8 @@ fn drop_capabilities(
     let before =
         get_caps().with_context(|| format!("reading capabilities before {context_label}"))?;
     let retained = mask_for(retained_caps);
-    let had_cap_setpcap = before[0].effective & (1u32 << CAP_SETPCAP) != 0;
+    // R28-T2-06: Check both effective and permitted sets for CAP_SETPCAP.
+    let had_cap_setpcap = (before[0].effective | before[0].permitted) & (1u32 << CAP_SETPCAP) != 0;
     let no_new_privs = enforce_no_new_privs()?;
     let bounding_after = drop_bounding_set(&retained, had_cap_setpcap, context_label)?;
     let target = [

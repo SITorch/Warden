@@ -89,6 +89,28 @@ fn w6_01_task_kill_lsm_preserves_anti_lockout_exemptions() {
 }
 
 #[test]
+fn h04_task_kill_with_unset_agent_tgid_denies_only_protected_targets() {
+    let bpf_c = std::fs::read_to_string("bpf/warden.bpf.c").expect("read bpf/warden.bpf.c");
+    let start = bpf_c
+        .find("SEC(\"lsm/task_kill\")")
+        .expect("lsm/task_kill section must exist");
+    let end = bpf_c[start..]
+        .find("SEC(\"lsm/bpf\")")
+        .map(|off| start + off)
+        .expect("lsm/bpf section follows lsm/task_kill");
+    let body = &bpf_c[start..end];
+
+    assert!(
+        body.contains("!pid_is_protected(target) &&\n\t    (agent_tgid == 0 || target != agent_tgid)"),
+        "H-04: an unset agent_tgid must fail SAFE (host-wide task_kill), denying only explicitly protected PIDs; it must never deny every signal in the system"
+    );
+    assert!(
+        !body.contains("agent_tgid != 0 && target != agent_tgid && !pid_is_protected(target)"),
+        "H-04: the old zero-identity path globally denied unrelated signals and must not return"
+    );
+}
+
+#[test]
 fn w6_02_bpf_lsm_gates_only_detach_and_update_and_exempts_systemd() {
     let bpf_c = std::fs::read_to_string("bpf/warden.bpf.c").expect("read bpf/warden.bpf.c");
     let replace_helper = bpf_c
@@ -116,7 +138,11 @@ fn w6_02_bpf_lsm_gates_only_detach_and_update_and_exempts_systemd() {
     );
     let loader = source_scan::module_source("src/loader.rs");
     assert!(
-        loader.contains("select_host_bpf_variant"),
+        loader.contains("load_host_btf")
+            && loader.contains("select_bpf_variant")
+            && loader.contains("select_inode_setattr_variant")
+            && loader.contains("select_inode_setxattr_variant")
+            && loader.contains("select_inode_removexattr_variant"),
         "W6-02: loader must select the lsm/bpf variant from the host BTF prototype"
     );
 

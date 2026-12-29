@@ -87,6 +87,13 @@ pub struct IocEngine {
     sha256s: HashMap<String, IocMeta>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CidrInsertResult {
+    Inserted,
+    Capacity,
+    Malformed,
+}
+
 impl IocEngine {
     pub fn new() -> Self {
         Self::default()
@@ -102,39 +109,20 @@ impl IocEngine {
     }
 
     /// Add an IPv4 or IPv6 CIDR block (e.g., `"198.51.100.0/24"` or `"2001:db8::/32"`).
-    #[allow(dead_code)]
-    pub fn add_cidr(&mut self, cidr: &str, meta: IocMeta) -> bool {
+    /// R37-T2-10: Distinguish malformed CIDRs from per-family capacity saturation.
+    pub(crate) fn add_cidr_checked(&mut self, cidr: &str, meta: IocMeta) -> CidrInsertResult {
         // V9-L06: Validate CIDR syntax and prefix bounds completely BEFORE checking
         // capacity so malformed entries never conflate with capacity limits.
-        let cidr = cidr.trim();
-        let Some((ip_str, prefix_str)) = cidr.split_once('/') else {
-            return false;
-        };
-        if prefix_str.contains('/') {
-            return false;
-        }
-        let Ok(prefix) = prefix_str.parse::<u32>() else {
-            return false;
-        };
-        let Some(ip) = crate::net_canon::parse_canonical_ip(ip_str) else {
-            return false;
+        let Some((ip, prefix)) = crate::net_canon::parse_canonical_cidr(cidr) else {
+            return CidrInsertResult::Malformed;
         };
         match ip {
             // WRD-27: Reject `/0` CIDRs (`0.0.0.0/0`) so a malformed or poisoned
             // feed can never match every IPv4 destination and trigger alert/quarantine DoS.
             IpAddr::V4(v4) => {
-                // If original string was IPv4-mapped IPv6 (`::ffff:a.b.c.d/N` with N >= 96),
-                // map prefix into IPv4 space (`/32`..`/128` -> `/0`..`/32`).
-                let eff_prefix = if ip_str.contains(':') {
-                    if prefix < 96 {
-                        return false;
-                    }
-                    prefix - 96
-                } else {
-                    prefix
-                };
+                let eff_prefix = u32::from(prefix);
                 if !(1..=32).contains(&eff_prefix) {
-                    return false;
+                    return CidrInsertResult::Malformed;
                 }
                 let mask = u32::MAX << (32 - eff_prefix);
                 let net = u32::from(v4) & mask;
@@ -145,10 +133,10 @@ impl IocEngine {
                 {
                     existing.label = cidr.to_string();
                     existing.meta = meta;
-                    return true;
+                    return CidrInsertResult::Inserted;
                 }
                 if self.cidrs_v4.len() >= MAX_CIDRS {
-                    return false;
+                    return CidrInsertResult::Capacity;
                 }
                 self.cidrs_v4.push(CidrV4 {
                     network: net,
@@ -156,16 +144,22 @@ impl IocEngine {
                     label: cidr.to_string(),
                     meta,
                 });
-                true
+                CidrInsertResult::Inserted
             }
             // WRD-27: Reject `/0` CIDRs (`::/0`) so a malformed or poisoned
             // feed can never match every IPv6 destination.
             IpAddr::V6(v6) => {
+                let prefix = u32::from(prefix);
                 if !(1..=128).contains(&prefix) {
-                    return false;
+                    return CidrInsertResult::Malformed;
                 }
                 let mask = u128::MAX << (128 - prefix);
                 let net = u128::from(v6) & mask;
+                // R30-T3-01: Reject IPv6 CIDRs covering ::ffff:0.0.0.0/96 so a
+                // malformed/poisoned feed cannot match 100% of canonicalized IPv4 traffic.
+                if prefix <= 96 && (0x0000_0000_0000_0000_0000_ffff_0000_0000u128 & mask) == net {
+                    return CidrInsertResult::Malformed;
+                }
                 if let Some(existing) = self
                     .cidrs_v6
                     .iter_mut()
@@ -173,10 +167,10 @@ impl IocEngine {
                 {
                     existing.label = cidr.to_string();
                     existing.meta = meta;
-                    return true;
+                    return CidrInsertResult::Inserted;
                 }
                 if self.cidrs_v6.len() >= MAX_CIDRS {
-                    return false;
+                    return CidrInsertResult::Capacity;
                 }
                 self.cidrs_v6.push(CidrV6 {
                     network: net,
@@ -184,9 +178,17 @@ impl IocEngine {
                     label: cidr.to_string(),
                     meta,
                 });
-                true
+                CidrInsertResult::Inserted
             }
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn add_cidr(&mut self, cidr: &str, meta: IocMeta) -> bool {
+        matches!(
+            self.add_cidr_checked(cidr, meta),
+            CidrInsertResult::Inserted
+        )
     }
 
     /// W8-HI-16: Canonicalize domain IOC entries from feeds and API callers:
@@ -194,8 +196,137 @@ impl IocEngine {
     /// strip trailing dot (`.`), and lowercase so wildcard entries like
     /// `*.evil.com` or `.evil.com` match both `evil.com` and all subdomains
     /// via `match_domain`'s parent-suffix walk.
+    /// R38-T2-01: RFC 3492 Punycode encoding for a single lowercased non-ASCII label.
+    fn punycode_encode_label(label: &str) -> Option<String> {
+        const BASE: u32 = 36;
+        const TMIN: u32 = 1;
+        const TMAX: u32 = 26;
+        const SKEW: u32 = 38;
+        const DAMP: u32 = 700;
+        const INITIAL_BIAS: u32 = 72;
+        const INITIAL_N: u32 = 128;
+
+        fn encode_digit(d: u32) -> char {
+            if d < 26 {
+                (b'a' + d as u8) as char
+            } else {
+                (b'0' + (d - 26) as u8) as char
+            }
+        }
+        fn adapt(mut delta: u32, numpoints: u32, firsttime: bool) -> u32 {
+            delta = if firsttime { delta / DAMP } else { delta / 2 };
+            delta += delta / numpoints;
+            let mut k = 0u32;
+            while delta > ((BASE - TMIN) * TMAX) / 2 {
+                delta /= BASE - TMIN;
+                k += BASE;
+            }
+            k + (((BASE - TMIN + 1) * delta) / (delta + SKEW))
+        }
+
+        let input: Vec<u32> = label.chars().map(|c| c as u32).collect();
+        let mut out = String::from("xn--");
+        let mut b = 0u32;
+        for &cp in &input {
+            if cp < 0x80 {
+                out.push(char::from_u32(cp)?);
+                b += 1;
+            }
+        }
+        let mut h = b;
+        if b > 0 {
+            out.push('-');
+        }
+        let mut n = INITIAL_N;
+        let mut delta = 0u32;
+        let mut bias = INITIAL_BIAS;
+        let input_len = input.len() as u32;
+        while h < input_len {
+            let m = input.iter().copied().filter(|&cp| cp >= n).min()?;
+            delta = delta.checked_add((m - n).checked_mul(h + 1)?)?;
+            n = m;
+            for &cp in &input {
+                if cp < n {
+                    delta = delta.checked_add(1)?;
+                } else if cp == n {
+                    let mut q = delta;
+                    let mut k = BASE;
+                    loop {
+                        let t = if k <= bias {
+                            TMIN
+                        } else if k >= bias + TMAX {
+                            TMAX
+                        } else {
+                            k - bias
+                        };
+                        if q < t {
+                            break;
+                        }
+                        out.push(encode_digit(t + ((q - t) % (BASE - t))));
+                        q = (q - t) / (BASE - t);
+                        k += BASE;
+                    }
+                    out.push(encode_digit(q));
+                    bias = adapt(delta, h + 1, h == b);
+                    delta = 0;
+                    h += 1;
+                }
+            }
+            delta = delta.checked_add(1)?;
+            n = n.checked_add(1)?;
+        }
+        Some(out)
+    }
+
+    /// R38-T2-01 / R39-T2-03: Canonicalize Unicode/IDN domains to lowercase ASCII A-labels
+    /// (`xn--...`), folding fullwidth ASCII (`\u{FF01}..=\u{FF5E}`) and rejecting unencodable
+    /// or non-NFC combining-mark labels rather than silently falling back to raw non-ASCII.
+    fn canonicalize_idna_domain(domain: &str) -> String {
+        let mut folded = String::with_capacity(domain.len());
+        for c in domain.trim().chars() {
+            match c {
+                '\u{3002}' | '\u{FF0E}' | '\u{FF61}' => folded.push('.'),
+                '\u{FF01}'..='\u{FF5E}' => {
+                    let ascii = ((c as u32) - 0xFEE0) as u8 as char;
+                    folded.push(ascii);
+                }
+                // R40-T2-04: Reject decomposed combining diacritical marks across all
+                // standard Unicode combining mark blocks (non-NFC) fail-closed.
+                '\u{0300}'..='\u{036F}'
+                | '\u{1AB0}'..='\u{1AFF}'
+                | '\u{1DC0}'..='\u{1DFF}'
+                | '\u{20D0}'..='\u{20FF}'
+                | '\u{FE20}'..='\u{FE2F}' => return String::new(),
+                _ => folded.push(c),
+            }
+        }
+        let lowered = folded.to_lowercase();
+        let trimmed = lowered.trim_end_matches('.');
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        if trimmed.is_ascii() {
+            return trimmed.to_string();
+        }
+        let mut labels = Vec::new();
+        for lbl in trimmed.split('.') {
+            if lbl.is_ascii() {
+                labels.push(lbl.to_string());
+            } else {
+                match Self::punycode_encode_label(lbl) {
+                    Some(encoded) => labels.push(encoded),
+                    None => return String::new(),
+                }
+            }
+        }
+        labels.join(".")
+    }
+
     pub fn normalize_domain_entry(domain: &str) -> String {
-        let mut d = domain.trim().to_ascii_lowercase();
+        // R40-T2-03: Canonicalize/fold fullwidth ASCII and dots BEFORE stripping
+        // leading `*.` and `.` prefixes so fullwidth wildcards (`＊.evil.com`)
+        // are stripped cleanly instead of surviving as literal `*.`.
+        let mut d = Self::canonicalize_idna_domain(domain);
         loop {
             if let Some(rest) = d.strip_prefix("*.") {
                 d = rest.to_string();
@@ -205,7 +336,7 @@ impl IocEngine {
                 break;
             }
         }
-        d.trim_end_matches('.').to_string()
+        d
     }
 
     /// Add a malicious domain (matches exact domain and any subdomain).
@@ -264,10 +395,18 @@ impl IocEngine {
             let val = parts[1];
             let actor = parts.get(2).copied().unwrap_or("unknown_actor");
             let mitre = parts.get(3).copied().unwrap_or("T1071");
-            let expires_at_epoch = parts
-                .get(4)
-                .and_then(|s| s.trim().parse::<u64>().ok())
-                .filter(|&ts| ts > 0);
+            // R37-T2-04: Reject non-empty unparseable expiration timestamps.
+            let expires_at_epoch = match parts.get(4).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                None => None,
+                Some(raw_exp) => match raw_exp.parse::<u64>() {
+                    Ok(0) => None,
+                    Ok(ts) => Some(ts),
+                    Err(_) => {
+                        skipped_malformed += 1;
+                        continue;
+                    }
+                },
+            };
             if let Some(exp) = expires_at_epoch {
                 if now_epoch > 0 && exp <= now_epoch {
                     skipped_expired += 1;
@@ -285,9 +424,8 @@ impl IocEngine {
                 expires_at_epoch,
             };
             match kind.as_str() {
-                "ip" => match val.parse::<IpAddr>() {
-                    Ok(ip) => {
-                        let canon = canonical_ip(ip);
+                "ip" => match crate::net_canon::parse_canonical_ip(val) {
+                    Some(canon) => {
                         if self.ips.contains_key(&canon) || self.ips.len() < MAX_EXACT_IOCS {
                             self.ips.insert(canon, meta);
                             loaded += 1;
@@ -295,17 +433,13 @@ impl IocEngine {
                             skipped_capacity += 1;
                         }
                     }
-                    Err(_) => skipped_malformed += 1,
+                    None => skipped_malformed += 1,
                 },
-                "cidr" => {
-                    if self.add_cidr(val, meta) {
-                        loaded += 1;
-                    } else if self.cidrs_v4.len() >= MAX_CIDRS || self.cidrs_v6.len() >= MAX_CIDRS {
-                        skipped_capacity += 1;
-                    } else {
-                        skipped_malformed += 1;
-                    }
-                }
+                "cidr" => match self.add_cidr_checked(val, meta) {
+                    CidrInsertResult::Inserted => loaded += 1,
+                    CidrInsertResult::Capacity => skipped_capacity += 1,
+                    CidrInsertResult::Malformed => skipped_malformed += 1,
+                },
                 "domain" => {
                     let clean = Self::normalize_domain_entry(val);
                     if clean.is_empty() || !clean.contains('.') {
@@ -365,9 +499,8 @@ impl IocEngine {
 
     /// Match an IP string against exact IP and CIDR IoC tables (handles `%zone` and `::ffff:`).
     pub fn match_ip(&self, ip_str: &str) -> Option<IocMatch> {
-        let host = ip_str.split('%').next().unwrap_or(ip_str);
-        let parsed: IpAddr = host.parse().ok()?;
-        let ip = canonical_ip(parsed);
+        // R30-T3-06: Use parse_canonical_ip to handle bracketed IPv6, %zone, and ::ffff: uniformly.
+        let ip = crate::net_canon::parse_canonical_ip(ip_str)?;
         if let Some(meta) = self.ips.get(&ip) {
             return Some(IocMatch {
                 ioc_type: "ip",
@@ -424,7 +557,7 @@ impl IocEngine {
 
     /// Match a domain or any parent suffix against the malicious domain table.
     pub fn match_domain(&self, domain: &str) -> Option<IocMatch> {
-        let clean = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+        let clean = Self::canonicalize_idna_domain(domain);
         if clean.is_empty() || self.domains.is_empty() {
             return None;
         }
@@ -530,10 +663,18 @@ impl IocEngine {
             let val = parts[1];
             let actor = parts.get(2).copied().unwrap_or("unknown");
             let mitre = parts.get(3).copied().unwrap_or("T1071");
-            let expires = parts
-                .get(4)
-                .and_then(|s| s.parse::<u64>().ok())
-                .filter(|&ts| ts > 0);
+            // R37-T2-04: Reject non-empty unparseable expiration timestamps.
+            let expires = match parts.get(4).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                None => None,
+                Some(raw_exp) => match raw_exp.parse::<u64>() {
+                    Ok(0) => None,
+                    Ok(ts) => Some(ts),
+                    Err(_) => {
+                        skipped_malformed += 1;
+                        continue;
+                    }
+                },
+            };
             if let Some(exp) = expires {
                 if now_epoch > 0 && exp <= now_epoch {
                     skipped_expired += 1;
@@ -562,15 +703,11 @@ impl IocEngine {
                     }
                     None => skipped_malformed += 1,
                 },
-                "cidr" => {
-                    if self.add_cidr(val, imeta) {
-                        loaded += 1;
-                    } else if self.cidrs_v4.len() >= MAX_CIDRS || self.cidrs_v6.len() >= MAX_CIDRS {
-                        skipped_capacity += 1;
-                    } else {
-                        skipped_malformed += 1;
-                    }
-                }
+                "cidr" => match self.add_cidr_checked(val, imeta) {
+                    CidrInsertResult::Inserted => loaded += 1,
+                    CidrInsertResult::Capacity => skipped_capacity += 1,
+                    CidrInsertResult::Malformed => skipped_malformed += 1,
+                },
                 "domain" => {
                     let clean = Self::normalize_domain_entry(val);
                     if clean.is_empty() || !clean.contains('.') {

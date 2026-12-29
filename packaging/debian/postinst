@@ -25,12 +25,32 @@ if ! getent passwd warden >/dev/null 2>&1; then
     echo "warden: ERROR: the warden user is still missing after account setup" >&2
     exit 1
 fi
+# H-01: dedicated account for the optional responder broker, distinct from
+# `warden`; provision a fallback here as well as in warden.sysusers so a host
+# without systemd-sysusers can still enable the opt-in broker units.
+if ! getent group warden-priv >/dev/null 2>&1; then
+    if ! groupadd --system warden-priv 2>/dev/null; then
+        echo "warden: ERROR: could not create the warden-priv group; the opt-in responder broker cannot start without it" >&2
+        exit 1
+    fi
+fi
+if ! id -u warden-priv >/dev/null 2>&1; then
+    if ! useradd --system --gid warden-priv --home-dir /var/lib/warden-priv \
+        --no-create-home --shell /usr/sbin/nologin warden-priv 2>/dev/null; then
+        echo "warden: ERROR: could not create the warden-priv user; the opt-in responder broker cannot start without it" >&2
+        exit 1
+    fi
+fi
+if ! getent passwd warden-priv >/dev/null 2>&1; then
+    echo "warden: ERROR: the warden-priv user is still missing after account setup" >&2
+    exit 1
+fi
 
 install -d -m 0750 -o root -g warden /etc/warden || {
     echo "warden: ERROR: cannot create /etc/warden as root:warden" >&2
     exit 1
 }
-if [ -f /etc/warden/warden.toml ]; then
+if [ -f /etc/warden/warden.toml ] && [ ! -L /etc/warden/warden.toml ]; then
     chown root:warden /etc/warden/warden.toml 2>/dev/null || {
         echo "warden: ERROR: cannot chown /etc/warden/warden.toml to root:warden" >&2
         exit 1
@@ -41,6 +61,19 @@ fi
 # spool path usable for a manually launched `warden --config ...` too.
 install -d -m 0700 -o warden -g warden /var/lib/warden 2>/dev/null || \
     echo "warden: warning: /var/lib/warden not created now; systemd StateDirectory will create it on start" >&2
+
+# L5-05: resolve numeric account ids once for the opt-in broker units; write
+# atomically (same-directory tempfile + rename) as root:warden 0640.
+CORE_UID=$(id -u warden)
+CORE_GID=$(getent group warden | cut -d: -f3)
+PRIV_UID=$(id -u warden-priv)
+PRIV_GID=$(getent group warden-priv | cut -d: -f3)
+BROKER_IDS_TMP=$(mktemp /etc/warden/.broker-ids.env.XXXXXX)
+printf 'WARDEN_BROKER_CORE_UID=%s\nWARDEN_BROKER_CORE_GID=%s\nWARDEN_PRIV_UID=%s\nWARDEN_PRIV_GID=%s\n' \
+    "$CORE_UID" "$CORE_GID" "$PRIV_UID" "$PRIV_GID" >"$BROKER_IDS_TMP"
+chmod 0640 "$BROKER_IDS_TMP"
+chown root:warden "$BROKER_IDS_TMP"
+mv -f "$BROKER_IDS_TMP" /etc/warden/broker-ids.env
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true

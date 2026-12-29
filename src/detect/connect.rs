@@ -55,6 +55,29 @@ impl Detector {
                     if let Some(pd) = df.detail.get("policy_decision").cloned() {
                         obj.insert("policy_decision".to_string(), pd);
                     }
+                    // R26-T3-06: Preserve downstream enrichment, MITRE techniques, and
+                    // containment metadata when imds_hit co-occurs with IoC/rule/C2 hits.
+                    if let Some(mt) = df.detail.get("mitre_techniques").and_then(|v| v.as_str()) {
+                        for tech in mt.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                            merge_mitre_technique(obj, tech);
+                        }
+                    }
+                    if let Some(dobj) = df.detail.as_object() {
+                        for (k, v) in dobj {
+                            if matches!(
+                                k.as_str(),
+                                "ioc_match"
+                                    | "custom_rule_id"
+                                    | "containment_proposal"
+                                    | "quarantine_decision"
+                                    | "recon_signal"
+                                    | "high_risk_endpoint"
+                            ) || k.starts_with("correlated_")
+                            {
+                                obj.entry(k.clone()).or_insert_with(|| v.clone());
+                            }
+                        }
+                    }
                 }
             }
             return Some(Finding {
@@ -124,22 +147,9 @@ impl Detector {
         // non-IoC TCP sockets so ICMP/ICMPv6/GRE/RAW/UDP port-0 egress dials
         // (which genuinely have `dport == 0`) and IoC hits are never blinded,
         // while preserving §113.2 suppression of `[2a00::]:0` unconnected states.
-        if ip.as_deref().is_some_and(is_unspecified_addr) {
-            return None;
-        }
-        if port == Some(0)
-            && matches!(e.protocol, None | Some(Protocol::Tcp))
-            && ip
-                .as_deref()
-                .is_none_or(|bare| self.ioc_engine.borrow().match_ip(bare).is_none())
-        {
-            return None;
-        }
-
-        // W8-M70: Evaluate IOC IP matches and custom network rules unconditionally
-        // BEFORE `app_egress_only` / `allow_ports` / `allow_loopback` / `egress_allow`
-        // suppression so threat-intel and operator rules cannot be bypassed via
-        // port-443 allowlists or non-app processes.
+        // W8-M70 + R26-T3-03: Evaluate IOC IP matches, custom network rules, and
+        // explicit `deny_destinations` BEFORE `is_unspecified_addr` / `port == Some(0)`
+        // suppression so threat-intel and operator rules can never be bypassed.
         let ioc_ip_hit = ip
             .as_deref()
             .and_then(|bare_ip| self.ioc_engine.borrow().match_ip(bare_ip));
@@ -147,6 +157,42 @@ impl Detector {
             .rule_engine
             .borrow()
             .evaluate(FindingType::NetworkConnect, &proc, port);
+        // R26-T3-02 / L3-02: Canonicalize `deny_destinations` entries via the
+        // shared net_canon helper (unwrapping IPv4-mapped IPv6, bracketed
+        // literals, whitespace, SocketAddr and CIDR forms).
+        let denied_by_rule = if let Some(d) = &dest {
+            let bare = ip.as_deref().unwrap_or("");
+            rules.deny_destinations.iter().any(|x| {
+                crate::net_canon::destination_matches_rule_entry(
+                    x,
+                    Some(d.as_str()),
+                    Some(bare),
+                    port,
+                )
+            })
+        } else {
+            false
+        };
+        // L3-01: Suppress the kernel's unspecified-address placeholder
+        // (0.0.0.0 / ::) only when no destination port is known or port 0.
+        // A connect to 0.0.0.0:<nonzero> routes to loopback on Linux and must
+        // still be evaluated by loopback/egress policy and behavioral trackers.
+        if ip.as_deref().is_some_and(is_unspecified_addr)
+            && matches!(port, None | Some(0))
+            && ioc_ip_hit.is_none()
+            && rule_hit.is_none()
+            && !denied_by_rule
+        {
+            return None;
+        }
+        if port == Some(0)
+            && matches!(e.protocol, None | Some(Protocol::Tcp))
+            && ioc_ip_hit.is_none()
+            && rule_hit.is_none()
+            && !denied_by_rule
+        {
+            return None;
+        }
         let in_app_cgroup =
             !self.cfg.app.cgroup_contains.is_empty() && self.actor_in_app_cgroup(&proc);
 
@@ -208,30 +254,7 @@ impl Detector {
         // BEFORE `app_egress_only` (canonicalizing bracketed IPv6+port literals), feed behavioral
         // network_intel/c2 state first so denied targets still build C2 history, and keep
         // `network_rules.deny_destinations` strictly `observe_only`.
-        let denied_by_rule = if let Some(d) = &dest {
-            let bare = ip.as_deref().unwrap_or("");
-            let bare_ip_parsed = bare.parse::<std::net::IpAddr>().ok();
-            rules.deny_destinations.iter().any(|x| {
-                let xt = x.trim();
-                if xt == d || (!bare.is_empty() && xt == bare) {
-                    return true;
-                }
-                if let Ok(sa) = xt.parse::<std::net::SocketAddr>() {
-                    return bare_ip_parsed == Some(sa.ip()) && port == Some(sa.port());
-                }
-                if let (Some(target_ip), Ok(rule_ip)) = (
-                    bare_ip_parsed,
-                    xt.trim_start_matches('[')
-                        .trim_end_matches(']')
-                        .parse::<std::net::IpAddr>(),
-                ) {
-                    return target_ip == rule_ip;
-                }
-                false
-            })
-        } else {
-            false
-        };
+
         if denied_by_rule {
             let d = dest.as_deref().unwrap_or("");
             if let Some(bare_ip) = ip.as_deref() {
@@ -282,7 +305,7 @@ impl Detector {
                 wants_kill |= in_app_cgroup && self.cfg.respond.kill_reverse_shell;
             }
             return Some(Finding {
-                source_ts_ns: 0,
+                source_ts_ns: e.ts_ns,
                 event_type: FindingType::NetworkConnect,
                 severity: Severity::Critical,
                 summary: format!(
@@ -357,12 +380,10 @@ impl Detector {
             }
         }
 
-        // Allow rules, cheapest first — but never silence IOC or custom rule hits (W8-M70).
-        if let Some(p) = port {
-            if rules.allow_ports.contains(&p) {
-                return build_bypass_intel_finding(proc);
-            }
-        }
+        // R43-T2-04: Port-wide allowlists suppress only generic `egress_not_allowlisted`
+        // alerts — still feed external dials into C2, recon, and high-risk-endpoint
+        // behavioral detectors so port-443/80 C2 beaconing is never blinded.
+        let port_allowed = port.is_some_and(|p| rules.allow_ports.contains(&p));
         if rules.allow_loopback {
             if let Some(ip) = &ip {
                 if is_loopback(ip) {
@@ -372,13 +393,18 @@ impl Detector {
         }
         if let Some(d) = &dest {
             // Match against the full "ip:port" and the bare ip — an operator may
-            // list either "10.0.0.5:443" or "10.0.0.5".
+            // list either "10.0.0.5:443" or "10.0.0.5". L3-02: share canonical
+            // endpoint parsing with deny_destinations so mapped/bracketed/
+            // whitespace-padded forms compare identically.
             let bare = ip.as_deref().unwrap_or("");
-            if rules
-                .egress_allow
-                .iter()
-                .any(|allowed| allowed == d || (!bare.is_empty() && allowed == bare))
-            {
+            if rules.egress_allow.iter().any(|allowed| {
+                crate::net_canon::endpoint_matches_rule_entry(
+                    allowed,
+                    Some(d.as_str()),
+                    Some(bare),
+                    port,
+                )
+            }) {
                 return build_bypass_intel_finding(proc);
             }
         }
@@ -433,7 +459,7 @@ impl Detector {
                     }
                 }
                 return Some(Finding {
-                    source_ts_ns: 0,
+                    source_ts_ns: e.ts_ns,
                     event_type: FindingType::C2Beaconing,
                     severity,
                     summary: format!(
@@ -529,6 +555,13 @@ impl Detector {
             }
         }
 
+        // R43-T2-04: If the port was allowlisted and neither C2 (returned above),
+        // recon, nor high-risk-endpoint triggered, suppress the generic egress
+        // alert while preserving any IoC or custom-rule hit.
+        if port_allowed && recon_signal.is_none() && high_risk_ep.is_none() {
+            return build_bypass_intel_finding(proc);
+        }
+
         let where_to = dest
             .clone()
             .unwrap_or_else(|| "an undecoded address".into());
@@ -552,19 +585,33 @@ impl Detector {
                 detail["containment_proposal"] = serde_json::json!(proposal);
             }
         }
+        // R26-T3-07: Merge MITRE techniques instead of overwriting, and retain the
+        // longest-TTL containment proposal across co-occurring IoC / recon / high-risk hits.
+        let mut best_ttl: u64 = if detail.get("containment_proposal").is_some() {
+            3600
+        } else {
+            0
+        };
         if let Some(ref recon) = recon_signal {
             detail["recon_signal"] = serde_json::json!(recon);
-            detail["mitre_techniques"] = serde_json::json!(recon.mitre_technique);
+            if let Some(obj) = detail.as_object_mut() {
+                merge_mitre_technique(obj, recon.mitre_technique);
+            }
             if let Some(bare_ip) = ip.as_deref() {
-                let proposal = propose_egress_containment(bare_ip, port, recon.kind, 900);
-                detail["containment_proposal"] = serde_json::json!(proposal);
+                if 900 > best_ttl {
+                    best_ttl = 900;
+                    let proposal = propose_egress_containment(bare_ip, port, recon.kind, 900);
+                    detail["containment_proposal"] = serde_json::json!(proposal);
+                }
             }
         }
         if let Some(ref hr) = high_risk_ep {
             detail["high_risk_endpoint"] = serde_json::json!(hr);
             if let Some(bare_ip) = ip.as_deref() {
-                let proposal = propose_egress_containment(bare_ip, port, hr.risk_class, 1800);
-                detail["containment_proposal"] = serde_json::json!(proposal);
+                if 1800 > best_ttl {
+                    let proposal = propose_egress_containment(bare_ip, port, hr.risk_class, 1800);
+                    detail["containment_proposal"] = serde_json::json!(proposal);
+                }
             }
         }
         if let Some(ref rule_m) = rule_hit {
@@ -595,7 +642,7 @@ impl Detector {
             }
         }
         Some(Finding {
-            source_ts_ns: 0,
+            source_ts_ns: e.ts_ns,
             event_type: FindingType::NetworkConnect,
             severity,
             summary: format!(

@@ -1,0 +1,28 @@
+architecture: x86_64
+config:
+  image.architecture: amd64
+  image.description: Debian bookworm amd64 (20261229_05:24)
+  image.os: Debian
+  image.release: bookworm
+  image.serial: "20261229_05:24"
+  image.type: disk-kvm.img
+  image.variant: default
+  limits.cpu: "2"
+  limits.memory: 1536MiB
+  volatile.base_image: 34ee07cc954fe03c5ab89b16ea5e83fce8034fb9f23e74ab02c6737cc17827ab
+  volatile.cloud-init.instance-id: 7d421f4a-fa78-43d6-afe6-91345b80f20d
+  volatile.eth0.host_name: tap116844a0
+  volatile.eth0.hwaddr: 10:66:6a:84:02:7f
+  volatile.last_state.power: RUNNING
+  volatile.uuid: 01316b64-c64a-4c18-aa42-4362f2fdd4a5
+  volatile.uuid.generation: 01316b64-c64a-4c18-aa42-4362f2fdd4a5
+  volatile.vm.definition: pc-q35-10.2
+  volatile.vm.rtc_adjustment: "0"
+  volatile.vm.rtc_offset: "-1"
+  volatile.vsock_id: "3188294367"
+devices: {}
+ephemeral: false
+profiles:
+- rc11-qual
+stateful: false
+description: ""

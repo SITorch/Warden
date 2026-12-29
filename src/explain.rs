@@ -687,6 +687,8 @@ fn creds_for(req: &Request) -> Result<Option<CredChange>> {
         cap_old: req.num("cap_old")?,
         cap_new: req.num("cap_new")?,
         user_ns_changed: false,
+        any_id_to_root: false,
+        non_eff_cap_gain: false,
     }))
 }
 
@@ -2069,7 +2071,7 @@ fn describe_flip(
             "→ {} at {} — {}",
             f.event_type.as_str(),
             f.severity.as_str(),
-            f.summary
+            f.summary.replace(['\r', '\n'], " ")
         ),
         ("SILENCED", _) => "→ no finding".to_string(),
         ("SEVERITY", Some(f)) => format!(

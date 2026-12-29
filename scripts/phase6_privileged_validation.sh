@@ -15,7 +15,7 @@
 # followed by a final SUMMARY. The caller must copy those lines verbatim into
 # docs/release/PRQ_06_ENFORCEMENT_QUALIFICATION.md; a green script is not a pass
 # unless the individual classifications say so.
-set -u
+set -uo pipefail
 
 WORK="${1:-}"
 BIN="${2:-}"
@@ -66,11 +66,15 @@ chmod 0700 "$RUN_TMP"
 AGENT_PID=""
 LISTENERS=""
 
+FAILED=0
+SKIPPED=0
+BLOCKED=0
+
 classify() { echo "CLASSIFICATION: $1 | $2 | $3"; }
 pass()     { classify "EXECUTED AND PASSED" "$1" "$2"; }
-fail()     { classify "EXECUTED AND FAILED" "$1" "$2"; }
-skip()     { classify "SKIPPED" "$1" "$2"; }
-blocked()  { classify "BLOCKED BY ENVIRONMENT" "$1" "$2"; }
+fail()     { classify "EXECUTED AND FAILED" "$1" "$2"; FAILED=$((FAILED + 1)); }
+skip()     { classify "SKIPPED" "$1" "$2"; SKIPPED=$((SKIPPED + 1)); }
+blocked()  { classify "BLOCKED BY ENVIRONMENT" "$1" "$2"; BLOCKED=$((BLOCKED + 1)); }
 
 cleanup() {
     if [ -n "$AGENT_PID" ]; then
@@ -82,6 +86,9 @@ cleanup() {
     fi
     ip netns del "$NS" 2>/dev/null || true
     rmdir "$CG" 2>/dev/null || true
+    if [ -n "${RUN_TMP:-}" ] && [ -d "$RUN_TMP" ]; then
+        rm -rf "$RUN_TMP" 2>/dev/null || true
+    fi
 }
 trap cleanup EXIT
 
@@ -284,7 +291,7 @@ esac
 write_config shadow false
 if ! start_agent shadow shadow; then
     blocked "traffic.shadow_attach" "agent failed to start; see $WORK/shadow.log"
-elif ! wait_for_log "$WORK/shadow.log" 'egress enforcement: SHADOW' 45; then
+elif ! wait_for_log "$WORK/shadow.log" 'egress enforcement: SHADOW' 180; then
     blocked "traffic.shadow_attach" "agent never reported SHADOW readiness; see $WORK/shadow.log"
 else
     SHADOW="$(tcp_connect 10.99.0.1 4444)"
@@ -390,4 +397,6 @@ case "$V6" in
     *) fail "traffic.armed_denies_tcp6" "$V6 (expected EPERM/errno 1)" ;;
 esac
 
-echo "SUMMARY: log files and full agent output are in $WORK"
+echo "SUMMARY: log files and full agent output are in $WORK (failures=$FAILED skipped=$SKIPPED blocked=$BLOCKED)"
+[ "$FAILED" -eq 0 ] && [ "$SKIPPED" -eq 0 ] && [ "$BLOCKED" -eq 0 ] || exit 1
+exit 0

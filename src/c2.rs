@@ -376,16 +376,25 @@ fn harmonic_periodicity_ratio(values: &[u64], min_ns: u64, max_ns: u64) -> (f64,
         return (0.0, base, 0);
     }
     let mut matched = 0usize;
+    let mut base_hits = 0usize;
     let mut skipped_beats = 0usize;
     for &v in slice {
         let ratio = v as f64 / base;
         let k = ratio.round();
         if (1.0..=3.0).contains(&k) && ((ratio - k).abs() / k) <= 0.15 {
             matched += 1;
-            if k >= 2.0 {
+            if k < 1.5 {
+                base_hits += 1;
+            } else {
                 skipped_beats += 1;
             }
         }
+    }
+    // R25-T2-06: Require at least one observed interval near 1 * base so an
+    // interpolated Q1 hinge (e.g. [10, 60, 60, 60] -> Q1=35) cannot register
+    // steady intervals as spurious 2x skipped beats.
+    if base_hits == 0 {
+        return (0.0, base, 0);
     }
     (matched as f64 / slice.len() as f64, base, skipped_beats)
 }
@@ -409,6 +418,9 @@ fn compute_rita_score(q1: f64, q2: f64, q3: f64, mad: f64, entropy: f64) -> (f64
     (composite, skew, iqr)
 }
 
+const MAX_COMM_DEST_RINGS: usize = 2048;
+const C2_PRUNE_INTERVAL_NS: u64 = 5_000_000_000;
+
 /// Per-process, destination-scoped beacon tracker. All mutation happens behind
 /// `Detector`'s `RefCell` on the single-threaded event loop.
 pub struct C2Tracker {
@@ -426,11 +438,13 @@ pub struct C2Tracker {
     /// Bounded host-wide index (`dest_ip -> actor_key -> last_ts_ns`) for
     /// cross-process C2 convergence detection (capped at 1024 destinations).
     dest_actors: HashMap<String, HashMap<(u32, Option<u64>), u64>>,
+    dest_last_activity_ns: HashMap<String, u64>,
     /// W8-M20: Secondary `(normalized_dest, port)` beacon ring to catch fork-per-beacon
     /// implants that spawn a fresh `(pid, starttime)` on every dial, with independent
     /// pruning and cooldown tracking.
     comm_dest_rings: HashMap<(String, Option<u16>), VecDeque<u64>>,
     comm_reported: HashMap<(String, Option<u16>), u64>,
+    last_prune_ns: u64,
 }
 
 impl C2Tracker {
@@ -448,35 +462,44 @@ impl C2Tracker {
             max_destinations: rules.max_destinations.max(1),
             actors: HashMap::new(),
             dest_actors: HashMap::new(),
+            dest_last_activity_ns: HashMap::new(),
             comm_dest_rings: HashMap::new(),
             comm_reported: HashMap::new(),
+            last_prune_ns: 0,
         }
     }
 
     /// Drop actors whose last observation is older than twice the window, and
     /// enforce the hard actor cap by evicting the least recently seen one.
     fn prune(&mut self, now: u64) {
-        let cutoff = now.saturating_sub(2 * self.window.as_nanos() as u64);
+        self.last_prune_ns = now;
+        let cutoff = now.saturating_sub(2 * self.window.as_nanos().min(u64::MAX as u128) as u64);
         self.actors.retain(|_, s| s.last_seen_ns >= cutoff);
-        self.dest_actors.retain(|_, m| {
+        let dest_activity = &mut self.dest_last_activity_ns;
+        self.dest_actors.retain(|k, m| {
             m.retain(|_, ts| *ts >= cutoff);
-            !m.is_empty()
-        });
-        while self.dest_actors.len() > 1024 {
-            // RC7-259: Evict the destination with the oldest latest activity (LRU)
-            // rather than arbitrary HashMap iteration order.
-            if let Some(oldest_k) = self
-                .dest_actors
-                .iter()
-                .min_by_key(|(_, m)| m.values().copied().max().unwrap_or(0))
-                .map(|(k, _)| k.clone())
-            {
-                self.dest_actors.remove(&oldest_k);
+            if m.is_empty() {
+                dest_activity.remove(k);
+                false
             } else {
-                break;
+                true
+            }
+        });
+        // R26-T1-03: Single O(N log N) sort eviction instead of repeated O(N^2) min_by_key scans.
+        if self.dest_actors.len() > 1024 {
+            let excess = self.dest_actors.len() - 1024;
+            let mut by_age: Vec<(String, u64)> = self
+                .dest_last_activity_ns
+                .iter()
+                .map(|(k, &ts)| (k.clone(), ts))
+                .collect();
+            by_age.sort_unstable_by_key(|(_, ts)| *ts);
+            for (k, _) in by_age.into_iter().take(excess) {
+                self.dest_actors.remove(&k);
+                self.dest_last_activity_ns.remove(&k);
             }
         }
-        // W8-M20: Prune stale fork-per-beacon rings and cooldown entries.
+        // W8-M20 / R15-M-04: Prune stale fork-per-beacon rings and cooldown entries.
         self.comm_dest_rings.retain(|_, q| {
             while let Some(&front) = q.front() {
                 if front < cutoff {
@@ -487,34 +510,93 @@ impl C2Tracker {
             }
             !q.is_empty()
         });
-        let cd_cutoff = now.saturating_sub(self.cooldown.as_nanos() as u64);
+        let cd_cutoff = now.saturating_sub(self.cooldown.as_nanos().min(u64::MAX as u128) as u64);
         self.comm_reported.retain(|_, ts| *ts >= cd_cutoff);
-        const MAX_COMM_DEST_RINGS: usize = 2048;
-        while self.comm_dest_rings.len() > MAX_COMM_DEST_RINGS {
-            if let Some(oldest_k) = self
-                .comm_dest_rings
-                .iter()
-                .min_by_key(|(_, q)| q.back().copied().unwrap_or(0))
-                .map(|(k, _)| k.clone())
-            {
-                self.comm_dest_rings.remove(&oldest_k);
-            } else {
-                break;
-            }
-        }
-        while self.comm_reported.len() > MAX_COMM_DEST_RINGS {
-            if let Some(oldest_k) = self
-                .comm_reported
-                .iter()
-                .min_by_key(|(_, ts)| **ts)
-                .map(|(k, _)| k.clone())
-            {
-                self.comm_reported.remove(&oldest_k);
-            } else {
-                break;
-            }
-        }
+        self.evict_comm_dest_rings_to(MAX_COMM_DEST_RINGS, now);
+        self.evict_comm_reported_to(MAX_COMM_DEST_RINGS, now);
         self.enforce_actor_cap();
+    }
+
+    /// R37-T2-01: Amortized O(N) batch eviction for `comm_dest_rings` using
+    /// `select_nth_unstable_by_key` to avoid O(N^2) scans under destination-churn floods.
+    fn evict_comm_dest_rings_map(
+        rings: &mut HashMap<(String, Option<u16>), VecDeque<u64>>,
+        cap: usize,
+        now: u64,
+        window: Duration,
+        min_interval: Duration,
+    ) {
+        if rings.len() <= cap {
+            return;
+        }
+        let window_cutoff = now.saturating_sub(window.as_nanos().min(u64::MAX as u128) as u64);
+        let min_gap_ns = min_interval.as_nanos().min(u64::MAX as u128) as u64;
+        let excess = rings.len() - cap;
+        let batch = excess.max(cap / 16).max(1).min(rings.len());
+        type RankedDest = ((bool, usize, u64), (String, Option<u16>));
+        let mut ranked: Vec<RankedDest> = rings
+            .iter()
+            .map(|(k, q)| {
+                let last = q.back().copied().unwrap_or(0);
+                let is_live = last >= window_cutoff;
+                let mut count = 0usize;
+                let mut prev = 0u64;
+                for &ts in q {
+                    if count == 0 || ts.saturating_sub(prev) >= min_gap_ns {
+                        count += 1;
+                        prev = ts;
+                    }
+                }
+                ((is_live, count, last), k.clone())
+            })
+            .collect();
+        if batch < ranked.len() {
+            ranked.select_nth_unstable_by_key(batch - 1, |(score, _)| *score);
+        }
+        for (_, k) in ranked.into_iter().take(batch) {
+            rings.remove(&k);
+        }
+    }
+
+    fn evict_comm_dest_rings_to(&mut self, cap: usize, now: u64) {
+        Self::evict_comm_dest_rings_map(
+            &mut self.comm_dest_rings,
+            cap,
+            now,
+            self.window,
+            self.min_interval,
+        );
+    }
+
+    fn evict_comm_reported_map(
+        reported: &mut HashMap<(String, Option<u16>), u64>,
+        cap: usize,
+        now: u64,
+        cooldown: Duration,
+    ) {
+        if reported.len() <= cap {
+            return;
+        }
+        let cd_cutoff = now.saturating_sub(cooldown.as_nanos().min(u64::MAX as u128) as u64);
+        reported.retain(|_, ts| *ts >= cd_cutoff);
+        if reported.len() <= cap {
+            return;
+        }
+        let excess = reported.len() - cap;
+        let batch = excess.max(cap / 16).max(1).min(reported.len());
+        let mut ranked: Vec<(u64, (String, Option<u16>))> =
+            reported.iter().map(|(k, &ts)| (ts, k.clone())).collect();
+        if batch < ranked.len() {
+            ranked.select_nth_unstable_by_key(batch - 1, |(ts, _)| *ts);
+        }
+        for (_, k) in ranked.into_iter().take(batch) {
+            reported.remove(&k);
+        }
+    }
+
+    /// R37-T2-01: Amortized O(N) cooldown expiration + batch eviction for `comm_reported`.
+    fn evict_comm_reported_to(&mut self, cap: usize, now: u64) {
+        Self::evict_comm_reported_map(&mut self.comm_reported, cap, now, self.cooldown);
     }
 
     fn enforce_actor_cap(&mut self) {
@@ -527,9 +609,15 @@ impl C2Tracker {
             match oldest {
                 Some(k) => {
                     self.actors.remove(&k);
-                    self.dest_actors.retain(|_, m| {
+                    let dest_activity = &mut self.dest_last_activity_ns;
+                    self.dest_actors.retain(|dk, m| {
                         m.remove(&k);
-                        !m.is_empty()
+                        if m.is_empty() {
+                            dest_activity.remove(dk);
+                            false
+                        } else {
+                            true
+                        }
                     });
                 }
                 None => break,
@@ -548,6 +636,8 @@ impl C2Tracker {
         if !self.enabled || sample.destination.is_empty() || sample.ts_ns == 0 {
             return None;
         }
+        let canon_dest = crate::net_canon::canonicalize_ip_str(&sample.destination)
+            .unwrap_or_else(|| sample.destination.to_ascii_lowercase());
         let key = (sample.pid, sample.starttime);
         // The ring is per-CPU, so record order is not a timestamp order. A
         // re-delivered or cross-CPU-late CONNECT must not be appended behind a
@@ -562,7 +652,11 @@ impl C2Tracker {
         {
             return None;
         }
-        self.prune(sample.ts_ns);
+        if self.last_prune_ns == 0
+            || sample.ts_ns.saturating_sub(self.last_prune_ns) >= C2_PRUNE_INTERVAL_NS
+        {
+            self.prune(sample.ts_ns);
+        }
         // Labeled block: every "not enough evidence" path breaks out with None,
         // so the actor-cap enforcement below runs on EVERY event — including
         // the one that created the actor. A plain `return None` here would let
@@ -573,36 +667,49 @@ impl C2Tracker {
                 .entry(key)
                 .or_insert_with(|| ActorState::new(sample.ts_ns));
             state.last_seen_ns = sample.ts_ns;
-            let novelty = state.remember_destination(&sample.destination, self.max_destinations);
-            state.observations.push_back((
-                sample.ts_ns,
-                sample.destination.clone(),
-                novelty,
-                sample.port,
-            ));
+            let novelty = state.remember_destination(&canon_dest, self.max_destinations);
+            state
+                .observations
+                .push_back((sample.ts_ns, canon_dest.clone(), novelty, sample.port));
             while state.observations.len() > self.max_history {
                 state.observations.pop_front();
             }
-            // WARDEN-V6-22: Mirror into destination-stratified ring (bounded to max_destinations).
-            if !state.dest_rings.contains_key(&sample.destination)
+            // WARDEN-V6-22 + R26-T1-01: Mirror into destination-stratified ring
+            // (bounded to max_destinations). Evict entries stale past `window`
+            // first, then rank by distinct min_interval cycles (never raw q.len())
+            // so high-rate sub-floor decoy floods cannot pin all 32 slots.
+            if !state.dest_rings.contains_key(&canon_dest)
                 && state.dest_rings.len() >= self.max_destinations
             {
-                // W8-M20: Evict lowest-count (decoy) destination ring first,
-                // breaking ties by oldest timestamp so active multi-dial C2
-                // beacon histories are protected from single-hit decoy churn.
-                if let Some(oldest_d) = state
+                let win_cutoff = sample
+                    .ts_ns
+                    .saturating_sub(self.window.as_nanos().min(u64::MAX as u128) as u64);
+                let min_gap = self.min_interval.as_nanos().min(u64::MAX as u128) as u64;
+                let distinct_dest_cycles = |q: &VecDeque<(u64, bool, Option<u16>)>| -> usize {
+                    let mut count = 0usize;
+                    let mut prev = 0u64;
+                    for &(t, _, _) in q {
+                        if count == 0 || t.saturating_sub(prev) >= min_gap {
+                            count += 1;
+                            prev = t;
+                        }
+                    }
+                    count
+                };
+                if let Some(victim_d) = state
                     .dest_rings
                     .iter()
-                    .min_by_key(|(_, q)| (q.len(), q.back().map_or(0, |(t, _, _)| *t)))
+                    .min_by_key(|(_, q)| {
+                        let last = q.back().map_or(0, |(t, _, _)| *t);
+                        let is_live = last >= win_cutoff;
+                        (is_live, distinct_dest_cycles(q), last)
+                    })
                     .map(|(d, _)| d.clone())
                 {
-                    state.dest_rings.remove(&oldest_d);
+                    state.dest_rings.remove(&victim_d);
                 }
             }
-            let dring = state
-                .dest_rings
-                .entry(sample.destination.clone())
-                .or_default();
+            let dring = state.dest_rings.entry(canon_dest.clone()).or_default();
             dring.push_back((sample.ts_ns, novelty, sample.port));
             // RASA-054: Retain enough raw samples so sub-floor multi-tap bursts
             // (e.g. double/triple retry per wake cycle) do not evict prior cycles
@@ -613,13 +720,37 @@ impl C2Tracker {
             }
 
             // Record host-wide convergence for this destination (bounded inner map).
-            let cutoff = sample.ts_ns.saturating_sub(self.window.as_nanos() as u64);
+            let cutoff = sample
+                .ts_ns
+                .saturating_sub(self.window.as_nanos().min(u64::MAX as u128) as u64);
+            // R26-T1-03 / R32-T2-04: Enforce 1024-entry dest_actors cap on insert using
+            // amortized 10% batch eviction (after reaping expired entries) to avoid
+            // O(1024) per-insert linear scans when pinned at capacity.
+            if !self.dest_actors.contains_key(&canon_dest) && self.dest_actors.len() >= 1024 {
+                self.dest_last_activity_ns.retain(|_, ts| *ts >= cutoff);
+                self.dest_actors
+                    .retain(|k, _| self.dest_last_activity_ns.contains_key(k));
+                if self.dest_actors.len() >= 1024 {
+                    let target_evict = 1024usize / 10;
+                    let mut by_age: Vec<(String, u64)> = self
+                        .dest_last_activity_ns
+                        .iter()
+                        .map(|(k, &ts)| (k.clone(), ts))
+                        .collect();
+                    by_age.sort_unstable_by_key(|(_, ts)| *ts);
+                    for (oldest_k, _) in by_age.into_iter().take(target_evict) {
+                        self.dest_actors.remove(&oldest_k);
+                        self.dest_last_activity_ns.remove(&oldest_k);
+                    }
+                }
+            }
             let convergent_actors = {
-                let entry = self
-                    .dest_actors
-                    .entry(sample.destination.clone())
-                    .or_default();
+                let entry = self.dest_actors.entry(canon_dest.clone()).or_default();
                 entry.insert(key, sample.ts_ns);
+                self.dest_last_activity_ns
+                    .entry(canon_dest.clone())
+                    .and_modify(|ts| *ts = (*ts).max(sample.ts_ns))
+                    .or_insert(sample.ts_ns);
                 if entry.len() > 256 {
                     entry.retain(|_, ts| *ts >= cutoff);
                     while entry.len() > 256 {
@@ -639,7 +770,7 @@ impl C2Tracker {
             // decoy IPs cannot flush slow C2 cadence out of `observations`.
             let samples: Vec<(u64, bool, Option<u16>)> = state
                 .dest_rings
-                .get(&sample.destination)
+                .get(&canon_dest)
                 .map(|q| {
                     q.iter()
                         .filter(|(ts, _, _)| *ts >= cutoff)
@@ -678,16 +809,20 @@ impl C2Tracker {
             // WARDEN-V6-22: Record in bounded `(comm, dest)` secondary ring for
             // fork-per-beacon detection across short-lived child PIDs.
             let comm_times: Vec<u64> = {
-                let ckey = (sample.destination.to_ascii_lowercase(), sample.port);
-                if !self.comm_dest_rings.contains_key(&ckey) && self.comm_dest_rings.len() >= 256 {
-                    if let Some(oldest_ck) = self
-                        .comm_dest_rings
-                        .iter()
-                        .min_by_key(|(_, q)| q.back().copied().unwrap_or(0))
-                        .map(|(k, _)| k.clone())
-                    {
-                        self.comm_dest_rings.remove(&oldest_ck);
-                    }
+                // R41-T2-01: Key fork-per-beacon ring port-agnostically on canon_dest
+                // so rotating destination ports across short-lived children still
+                // accumulates in one ring, and use distinct-cycle batch eviction.
+                let ckey = (canon_dest.clone(), None);
+                if !self.comm_dest_rings.contains_key(&ckey)
+                    && self.comm_dest_rings.len() >= MAX_COMM_DEST_RINGS
+                {
+                    Self::evict_comm_dest_rings_map(
+                        &mut self.comm_dest_rings,
+                        MAX_COMM_DEST_RINGS.saturating_sub(1),
+                        sample.ts_ns,
+                        self.window,
+                        self.min_interval,
+                    );
                 }
                 let q = self.comm_dest_rings.entry(ckey).or_default();
                 if q.back().is_none_or(|&last| sample.ts_ns >= last) {
@@ -713,8 +848,8 @@ impl C2Tracker {
                 }
             }
 
-            let min_ns = self.min_interval.as_nanos() as u64;
-            let max_ns = self.max_interval.as_nanos() as u64;
+            let min_ns = self.min_interval.as_nanos().min(u64::MAX as u128) as u64;
+            let max_ns = self.max_interval.as_nanos().min(u64::MAX as u128) as u64;
             // RASA-054: Coalesce sub-floor (< min_interval) burst dials within a single
             // wake cycle while ensuring continuous < min_interval floods collapse into a
             // single cluster (preserving rejection of steady retry floods).
@@ -761,25 +896,25 @@ impl C2Tracker {
                 && run_jitter <= self.max_jitter;
 
             // Compute RITA / Active Countermeasures metrics & harmonic periodicity.
-            let eval_pop: &[u64] = if jittered_ok { run } else { &intervals_ns };
+            // R26-T1-04: Evaluate trailing in-band `run` whenever `in_band >= self.min_dials`
+            // and `!fixed_ok`, so pre-gap outliers do not dilute RITA scores on genuine
+            // sleep-masked beacons while requiring symmetric `in_band >= self.min_dials` gating.
+            let use_run = jittered_ok
+                || (!fixed_ok && in_band >= self.min_dials && in_band < intervals_ns.len());
+            let eval_pop: &[u64] = if use_run { run } else { &intervals_ns };
             let (q1, q2, q3) = quartiles(eval_pop);
             let entropy = normalized_interval_entropy(eval_pop);
-            let (rita_score, bowley_skew, iqr_ns) = compute_rita_score(
-                q1,
-                q2,
-                q3,
-                if jittered_ok { run_mad } else { mad_ns },
-                entropy,
-            );
+            let (rita_score, bowley_skew, iqr_ns) =
+                compute_rita_score(q1, q2, q3, if use_run { run_mad } else { mad_ns }, entropy);
             let (harmonic_ratio, harmonic_base, skipped_beats) =
                 harmonic_periodicity_ratio(&intervals_ns, min_ns, max_ns);
 
-            // Harmonic / sleep-masked C2: all intervals remain in-band [min_ns, max_ns]
-            // (no long gap), CV exceeds max_jitter because of >= 2 skipped beats (2x/3x),
+            // Harmonic / sleep-masked C2: trailing in-band run has >= min_dials intervals,
+            // CV exceeds max_jitter because of >= 2 skipped beats (2x/3x),
             // and >= 85% of intervals align tightly to integer multiples of base period.
             let harmonic_ok = !rotating_mode
                 && !fixed_ok
-                && intervals_ns.len() >= self.min_dials
+                && in_band >= self.min_dials
                 && skipped_beats >= 2
                 && harmonic_ratio >= 0.85
                 && rita_score >= 0.45;
@@ -880,7 +1015,7 @@ impl C2Tracker {
                 }
                 format!("__rotating_c2__:{h:016x}")
             } else {
-                sample.destination.clone()
+                canon_dest.clone()
             };
             let evidence = (intervals_ns.len() as f64 / self.min_dials as f64).min(1.0);
             let mut confidence = (0.30 + 0.25 * evidence + 0.20 * regularity).min(cap);
@@ -959,26 +1094,30 @@ impl C2Tracker {
             // W8-M20: Enforce host-wide cooldown for fork-per-beacon detections so
             // fresh PIDs cannot bypass cooldown on every dial.
             if fork_per_beacon_mode {
-                let fkey = (sample.destination.to_ascii_lowercase(), sample.port);
+                let fkey = (canon_dest.clone(), None);
                 if let Some(&last) = self.comm_reported.get(&fkey) {
-                    if sample.ts_ns.saturating_sub(last) < self.cooldown.as_nanos() as u64 {
+                    if sample.ts_ns.saturating_sub(last)
+                        < self.cooldown.as_nanos().min(u64::MAX as u128) as u64
+                    {
                         break 'evaluate None;
                     }
                 }
-                if self.comm_reported.len() >= 256 && !self.comm_reported.contains_key(&fkey) {
-                    if let Some(oldest_k) = self
-                        .comm_reported
-                        .iter()
-                        .min_by_key(|(_, &ts)| ts)
-                        .map(|(k, _)| k.clone())
-                    {
-                        self.comm_reported.remove(&oldest_k);
-                    }
+                if self.comm_reported.len() >= MAX_COMM_DEST_RINGS
+                    && !self.comm_reported.contains_key(&fkey)
+                {
+                    Self::evict_comm_reported_map(
+                        &mut self.comm_reported,
+                        MAX_COMM_DEST_RINGS.saturating_sub(1),
+                        sample.ts_ns,
+                        self.cooldown,
+                    );
                 }
                 self.comm_reported.insert(fkey, sample.ts_ns);
             }
             if let Some(&last) = state.reported.get(&cooldown_key) {
-                if sample.ts_ns.saturating_sub(last) < self.cooldown.as_nanos() as u64 {
+                if sample.ts_ns.saturating_sub(last)
+                    < self.cooldown.as_nanos().min(u64::MAX as u128) as u64
+                {
                     break 'evaluate None;
                 }
             }
@@ -1013,7 +1152,7 @@ impl C2Tracker {
                 technique,
                 technique_name,
                 tactic: "Command and Control",
-                dest_ip: sample.destination.clone(),
+                dest_ip: canon_dest.clone(),
                 dest_port: sample.port,
                 dial_count: times.len(),
                 interval_count: intervals_ns.len(),
@@ -1052,14 +1191,25 @@ fn coalesce_subfloor_bursts(times: Vec<u64>, min_ns: u64) -> Vec<u64> {
     if times.len() <= 1 || min_ns == 0 {
         return times;
     }
+    // R37-T2-02: Rapid sub-floor bursts (< min_ns / 2) still advance `prev_raw`
+    // (preserving RASA-054 flood rejection), while near-floor decoy dials
+    // (`min_ns / 2 <= gap_raw < min_ns`) do not advance `prev_raw` and cannot
+    // chain together to swallow periodic beacons.
+    let burst_gap_ns = (min_ns / 2).max(1);
     let mut collapsed = Vec::with_capacity(times.len());
     let mut prev_raw = times[0];
-    collapsed.push(prev_raw);
+    let mut prev_kept = times[0];
+    collapsed.push(prev_kept);
     for &t in &times[1..] {
-        if t.saturating_sub(prev_raw) >= min_ns {
+        let gap_raw = t.saturating_sub(prev_raw);
+        let gap_kept = t.saturating_sub(prev_kept);
+        if gap_raw >= min_ns && gap_kept >= min_ns {
             collapsed.push(t);
+            prev_kept = t;
+            prev_raw = t;
+        } else if gap_raw < burst_gap_ns {
+            prev_raw = t;
         }
-        prev_raw = t;
     }
     collapsed
 }
@@ -1579,5 +1729,36 @@ mod tests {
         assert_eq!(a.convergent_actors, 2);
         assert!(a.rita_score >= 0.80);
         assert_eq!(a.bowley_skewness, 0.0);
+    }
+
+    #[test]
+    fn wave6_comm_dest_ring_survives_decoy_dials() {
+        let mut tracker = C2Tracker::new(C2Rules {
+            enabled: true,
+            ..C2Rules::default()
+        });
+        let beacon_key = ("198.51.100.42".to_string(), Some(443));
+        // Seed active fork-per-beacon ring with 5 hits.
+        let mut q = VecDeque::new();
+        for i in 0..5u64 {
+            q.push_back((100 + i * 60) * 1_000_000_000);
+        }
+        tracker.comm_dest_rings.insert(beacon_key.clone(), q);
+        // Flood 500 distinct decoy destinations with 1 hit each.
+        for i in 0..500u32 {
+            let s = ConnectSample {
+                ts_ns: (400 + i as u64) * 1_000_000_000,
+                pid: 20_000 + i,
+                starttime: Some(i as u64 + 1),
+                destination: format!("203.0.{}.{}", i / 250, i % 250 + 1),
+                port: Some(80),
+            };
+            let _ = tracker.observe(&s, Some(0.0));
+        }
+        assert!(
+            tracker.comm_dest_rings.contains_key(&beacon_key),
+            "active fork-per-beacon ring must survive 500 decoy dials"
+        );
+        assert_eq!(tracker.comm_dest_rings[&beacon_key].len(), 5);
     }
 }

@@ -1,0 +1,1 @@
+warden-tracefs-grant: ERROR: group 'warden_missing_group' does not exist; run the installer or 'groupadd --system warden_missing_group' before starting Warden

@@ -3,8 +3,17 @@
 set -e
 
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-    systemctl stop warden.service >/dev/null 2>&1 || true
-    systemctl stop warden-tracefs.service >/dev/null 2>&1 || true
+    # L5-01: stop activation sockets before the broker services in one
+    # transaction so a queued connection cannot respawn a broker while the
+    # package is being removed.
+    systemctl stop warden.service warden-bpf.socket warden-priv.socket \
+        warden-bpf.service warden-priv.service warden-tracefs.service \
+        >/dev/null 2>&1 || true
+    # L5-02: disable every shipped unit so no dangling enablement symlink
+    # survives package removal.
+    systemctl disable warden.service warden-bpf.socket warden-priv.socket \
+        warden-bpf.service warden-priv.service warden-tracefs.service \
+        >/dev/null 2>&1 || true
 fi
 if [ "$1" = "remove" ] && [ -x /usr/libexec/warden/warden-tracefs-grant ]; then
     /usr/libexec/warden/warden-tracefs-grant restore >/dev/null 2>&1 || true

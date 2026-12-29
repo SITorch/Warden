@@ -1511,12 +1511,74 @@ where
 /// Atomically unlink `path` via its validated parent directory descriptor (`O_NOFOLLOW`
 /// semantics relative to the pinned parent fd) and `fsync` the parent directory when removed.
 pub fn remove_file_strict(path: &Path, policy: TrustPolicy) -> Result<()> {
-    let dir = ensure_secure_parent_dir(path, policy)?;
+    // R28-T3-09: Never create parent directories on a removal path, and verify
+    // the target entry is a trusted regular file (not a symlink/FIFO/foreign file)
+    // before unlinking.
+    let dir = match open_secure_parent(path, policy) {
+        Ok(d) => d,
+        Err(e) => {
+            if e.chain().any(|c| {
+                c.downcast_ref::<std::io::Error>()
+                    .is_some_and(|ioe| ioe.kind() == std::io::ErrorKind::NotFound)
+            }) {
+                return Ok(());
+            }
+            return Err(e);
+        }
+    };
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return Err(anyhow!("{}: missing file name to remove", path.display()));
     };
     let c_name = CString::new(name)
         .map_err(|_| anyhow!("{}: file name contains interior NUL", path.display()))?;
+    // R37-T1-07: Enforce strict parent-directory immutability preconditions
+    // (non-group/world-writable, trusted owner) on the held parent dirfd so
+    // `remove_file_strict` is never used in shared/group-writable directories.
+    let mut pst: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(dir.as_raw_fd(), &mut pst) } != 0 {
+        return Err(anyhow!(
+            "fstat parent dir of {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    if (pst.st_mode & 0o022) != 0 {
+        return Err(anyhow!(
+            "{}: refusing remove_file_strict in group/world-writable parent directory (mode={:#o})",
+            path.display(),
+            pst.st_mode & 0o7777
+        ));
+    }
+    if !is_trusted_owner_for_policy(pst.st_uid, pst.st_gid, pst.st_mode, true, policy) {
+        return Err(anyhow!(
+            "{}: refusing remove_file_strict in untrusted parent directory (uid={} gid={} mode={:#o})",
+            path.display(),
+            pst.st_uid,
+            pst.st_gid,
+            pst.st_mode & 0o7777
+        ));
+    }
+    let Some(st) = stat_in_dir(dir.as_raw_fd(), &c_name)
+        .with_context(|| format!("fstatat {} before removal", path.display()))?
+    else {
+        return Ok(());
+    };
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFREG {
+        return Err(anyhow!(
+            "{}: refusing to remove non-regular file (mode={:#o})",
+            path.display(),
+            st.st_mode
+        ));
+    }
+    if !is_trusted_owner_for_policy(st.st_uid, st.st_gid, st.st_mode, false, policy) {
+        return Err(anyhow!(
+            "{}: refusing to remove file failing trust policy (uid={} gid={} mode={:#o})",
+            path.display(),
+            st.st_uid,
+            st.st_gid,
+            st.st_mode & 0o7777
+        ));
+    }
     let rc = unsafe { libc::unlinkat(dir.as_raw_fd(), c_name.as_ptr(), 0) };
     if rc != 0 {
         let err = std::io::Error::last_os_error();
@@ -1528,6 +1590,22 @@ pub fn remove_file_strict(path: &Path, policy: TrustPolicy) -> Result<()> {
     dir.sync_all()
         .map_err(|e| anyhow!("syncing parent dir of {}: {e}", path.display()))?;
     Ok(())
+}
+
+/// R38-T1-01: Open `<lock_path>` safely under `policy` and acquire a non-blocking
+/// exclusive advisory lock (`flock(LOCK_EX | LOCK_NB)`). Returns the open `File`
+/// holding the lock for its lifetime, or an error if another process holds it.
+pub(crate) fn acquire_exclusive_lock(lock_path: &Path, policy: TrustPolicy) -> Result<File> {
+    let dir = ensure_secure_parent_dir(lock_path, policy)?;
+    let lock_file = open_trusted_append_in(&dir, lock_path, policy)?;
+    let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        bail!(
+            "exclusive lock {} is held by another warden process",
+            lock_path.display()
+        );
+    }
+    Ok(lock_file)
 }
 
 #[cfg(test)]

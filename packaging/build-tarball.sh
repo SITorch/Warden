@@ -4,9 +4,13 @@
 #   ./packaging/build-tarball.sh [OUTPUT_DIR]
 #
 # Reproducible by construction: sorted member order, root:root ownership,
-# a fixed mtime from SOURCE_DATE_EPOCH (default: HEAD commit time) and
-# `gzip -n` so the archive carries no timestamp.
+# a fixed mtime from SOURCE_DATE_EPOCH (default: 1798502400 =
+# 2026-12-29T00:00:00Z, the rc.14 candidate epoch, so the tarball SHA-256 is
+# stable across rebuilds) and `gzip -9n` so the archive carries no timestamp.
 set -euo pipefail
+# A fixed umask keeps generated helper files (SHA256SUMS) at a stable mode,
+# so the tarball SHA-256 does not depend on the caller's umask.
+umask 0022
 # lib.sh sits next to this script; ShellCheck cannot resolve $0-relative paths.
 # shellcheck disable=SC1091
 . "$(dirname "$0")/lib.sh"
@@ -29,6 +33,14 @@ install -m 0644 "$REPO_ROOT/systemd/warden-tracefs.service" \
     "$STAGE/systemd/warden-tracefs.service"
 install -m 0644 "$REPO_ROOT/systemd/warden-deadman@.service" \
     "$STAGE/systemd/warden-deadman@.service"
+install -m 0644 "$REPO_ROOT/systemd/warden-bpf.service" \
+    "$STAGE/systemd/warden-bpf.service"
+install -m 0644 "$REPO_ROOT/systemd/warden-bpf.socket" \
+    "$STAGE/systemd/warden-bpf.socket"
+install -m 0644 "$REPO_ROOT/systemd/warden-priv.service" \
+    "$STAGE/systemd/warden-priv.service"
+install -m 0644 "$REPO_ROOT/systemd/warden-priv.socket" \
+    "$STAGE/systemd/warden-priv.socket"
 install -m 0644 "$REPO_ROOT/systemd/warden.sysusers" "$STAGE/systemd/warden.sysusers"
 install -m 0644 "$REPO_ROOT/config/warden.toml" "$STAGE/config/warden.toml"
 install -m 0644 "$REPO_ROOT/README.md" "$STAGE/README.md"
@@ -59,9 +71,10 @@ chmod 0755 "$STAGE/warden" "$STAGE/install.sh" "$STAGE/libexec/warden-tracefs-gr
         | xargs -0 sha256sum \
         | sed 's|  \./|  |' >SHA256SUMS.new
     mv SHA256SUMS.new SHA256SUMS
+    chmod 0644 SHA256SUMS
 )
 
-EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$REPO_ROOT" log -1 --format=%ct 2>/dev/null || echo 0)}
+EPOCH=${SOURCE_DATE_EPOCH:-1798502400}
 case "$EPOCH" in
     ''|*[!0-9]*) die "SOURCE_DATE_EPOCH must be a Unix timestamp, got '$EPOCH'" ;;
 esac

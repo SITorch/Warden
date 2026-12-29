@@ -133,9 +133,20 @@ pub fn spawn_with_liveness(
     }
     // Seed the monotonic sequence from the persisted value so a restart does not
     // replay low numbers the collector has already seen.
-    let mut seq = read_seq(&cfg.seq_file);
+    let mut seq = match read_seq(&cfg.seq_file) {
+        Ok(v) => v,
+        Err(why) => {
+            anyhow::bail!(
+                "heartbeat: seq_file '{}' could not be read/parsed ({why}); refusing silent reset to 0 — \
+                 operator must inspect/repair seq_file before beats are guaranteed monotonic",
+                cfg.seq_file
+            );
+        }
+    };
     let running = Arc::new(AtomicBool::new(true));
     let flag = running.clone();
+    let broker_healthy = Arc::new(AtomicBool::new(true));
+    let broker_healthy_thread = broker_healthy.clone();
 
     let handle = thread::Builder::new()
         .name("warden-heartbeat".into())
@@ -146,7 +157,24 @@ pub fn spawn_with_liveness(
             // life of the process. Reset on success so a later break warns again.
             let mut persist_reported = false;
             let mut stall_reported = false;
+            let mut broker_loss_reported = false;
             while flag.load(Ordering::Relaxed) {
+                // R10-H-01: Never report healthy after privilege broker loss or disconnect.
+                if !broker_healthy_thread.load(Ordering::Acquire) {
+                    if !broker_loss_reported {
+                        log::error!(
+                            "heartbeat: broker_healthy=false — suppressing dead-man's-switch beat so off-box collector detects loss immediately"
+                        );
+                        broker_loss_reported = true;
+                    }
+                    let mut slept = Duration::ZERO;
+                    let slice = Duration::from_millis(250);
+                    while slept < interval && flag.load(Ordering::Relaxed) {
+                        thread::sleep(slice);
+                        slept += slice;
+                    }
+                    continue;
+                }
                 // W8-M35: Suppress dead-man's-switch beats if the main eBPF event
                 // loop has stopped making forward progress (> 2x interval).
                 if let Some(ref tick_atom) = main_loop_tick_ns {
@@ -174,7 +202,13 @@ pub fn spawn_with_liveness(
                         stall_reported = false;
                     }
                 }
-                seq = seq.wrapping_add(1);
+                seq = match seq.checked_add(1) {
+                    Some(next) => next,
+                    None => {
+                        log::error!("heartbeat: sequence counter reached u64::MAX; wrapping to 1");
+                        1
+                    }
+                };
                 match persist_seq(&cfg.seq_file, seq) {
                     Ok(()) => persist_reported = false,
                     Err(why) if !persist_reported => {
@@ -190,8 +224,7 @@ pub fn spawn_with_liveness(
                     Err(why) => log::debug!("heartbeat: beat sequence still not persisted: {why}"),
                 }
                 // IP literals never get a configured domain name as SNI (matches bridge::tls_identity).
-                let bare_host = target.host.split('%').next().unwrap_or(&target.host);
-                let sni = if bare_host.parse::<std::net::IpAddr>().is_ok() {
+                let sni = if crate::net_canon::parse_canonical_ip(&target.host).is_some() {
                     target.host.as_str()
                 } else {
                     cfg.tls_sni
@@ -227,16 +260,28 @@ pub fn spawn_with_liveness(
 
     Ok(Some(HeartbeatHandle {
         running,
+        broker_healthy,
         join: Some(handle),
     }))
 }
 
 pub struct HeartbeatHandle {
     running: Arc<AtomicBool>,
+    broker_healthy: Arc<AtomicBool>,
     join: Option<thread::JoinHandle<()>>,
 }
 
 impl HeartbeatHandle {
+    /// R10-H-01: Mark broker health degraded immediately so the heartbeat
+    /// thread stops sending healthy dead-man's-switch beats.
+    pub fn set_broker_healthy(&self, healthy: bool) {
+        self.broker_healthy.store(healthy, Ordering::Release);
+    }
+
+    pub fn broker_healthy(&self) -> bool {
+        self.broker_healthy.load(Ordering::Acquire)
+    }
+
     pub fn stop(&mut self) {
         self.running.store(false, Ordering::Relaxed);
         if let Some(j) = self.join.take() {
@@ -538,14 +583,24 @@ fn beat_with_auth(
     }
     // Connect + write + read share what the lookup left, with a small floor so a
     // lookup that used the whole budget still yields a diagnosable connect error.
-    let io_timeout = timeout
-        .saturating_sub(started.elapsed())
-        .max(Duration::from_millis(100));
-    let per_addr_timeout =
-        (io_timeout / (allowed.len().max(1) as u32)).max(Duration::from_millis(100));
+    // R25-T1-05: Enforce a single cumulative wall-clock deadline across connect,
+    // TLS handshake, write, and response read.
+    let deadline = started + timeout.max(Duration::from_millis(200));
+    let remaining_now = || deadline.saturating_duration_since(Instant::now());
     let mut tcp_res = None;
-    for addr in allowed {
-        match TcpStream::connect_timeout(&addr, per_addr_timeout) {
+    let addr_count = allowed.len().max(1) as u32;
+    for (idx, addr) in allowed.into_iter().enumerate() {
+        let rem = remaining_now();
+        if rem.is_zero() {
+            tcp_res = Some(Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "heartbeat wall-clock budget exhausted during connect",
+            )));
+            break;
+        }
+        let left = addr_count.saturating_sub(idx as u32).max(1);
+        let step = (rem / left).max(Duration::from_millis(25)).min(rem);
+        match TcpStream::connect_timeout(&addr, step) {
             Ok(s) => {
                 tcp_res = Some(Ok(s));
                 break;
@@ -556,8 +611,12 @@ fn beat_with_auth(
     let tcp = tcp_res
         .transpose()?
         .ok_or_else(|| anyhow::anyhow!("heartbeat: no connectable address"))?;
-    tcp.set_read_timeout(Some(io_timeout))?;
-    tcp.set_write_timeout(Some(io_timeout))?;
+    let rem_io = remaining_now();
+    if rem_io.is_zero() {
+        anyhow::bail!("heartbeat wall-clock budget exhausted before TLS handshake");
+    }
+    tcp.set_read_timeout(Some(rem_io))?;
+    tcp.set_write_timeout(Some(rem_io))?;
     // W8-L21: Retain a handle to tighten SO_RCVTIMEO before each read chunk.
     let timeout_sock = tcp.try_clone()?;
     let mut stream = match tls {
@@ -568,7 +627,9 @@ fn beat_with_auth(
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_err(|e| {
+            anyhow::anyhow!("heartbeat: system clock precedes UNIX_EPOCH ({e}); refusing ts=0")
+        })?;
     // The MAC covers exactly the fields the collector re-derives: host|seq|ts.
     let mac = secret
         .map(|s| {
@@ -639,34 +700,33 @@ fn beat_with_auth(
     Ok(())
 }
 
-/// Read the persisted monotonic beat sequence (0 if absent/unreadable). Best-
-/// effort: a missing file just starts the sequence fresh.
-fn read_seq(path: &str) -> u64 {
-    use std::os::unix::fs::OpenOptionsExt;
-    let f = match std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(path)
-    {
+/// Read the persisted monotonic beat sequence (`Ok(0)` only when absent on first
+/// run; `Err` on open, read, or parse failure so callers never silently reset `seq`).
+fn read_seq(path: &str) -> Result<u64, String> {
+    // R41-T3-01: Use secure_fs::open_trusted_read (TrustPolicy::spool) so
+    // group-writable, hardlinked, and symlinked/untrusted parent directory checks
+    // match persist_seq symmetrically.
+    let f = match crate::secure_fs::open_trusted_read(
+        std::path::Path::new(path),
+        crate::secure_fs::TrustPolicy::spool(),
+    ) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return 0,
         Err(e) => {
-            log::error!("heartbeat: failed to open seq_file {path}: {e}");
-            return 0;
+            if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
+                if io_err.kind() == std::io::ErrorKind::NotFound {
+                    return Ok(0);
+                }
+            }
+            return Err(format!("failed to open seq_file {path}: {e}"));
         }
     };
     let mut buf = String::new();
     if let Err(e) = f.take(64).read_to_string(&mut buf) {
-        log::error!("heartbeat: failed to read seq_file {path}: {e}");
-        return 0;
+        return Err(format!("failed to read seq_file {path}: {e}"));
     }
-    match buf.trim().parse::<u64>() {
-        Ok(v) => v,
-        Err(e) => {
-            log::error!("heartbeat: failed to parse seq_file {path}: {e}");
-            0
-        }
-    }
+    buf.trim()
+        .parse::<u64>()
+        .map_err(|e| format!("failed to parse seq_file {path}: {e}"))
 }
 
 /// Persist the beat sequence 0600 (atomic rename) so it keeps climbing across
@@ -684,43 +744,40 @@ fn read_seq(path: &str) -> u64 {
 /// The default path sits under `/var/lib/warden`, which the unit's
 /// `StateDirectory=warden` makes writable under `ProtectSystem=strict`.
 fn persist_seq(path: &str, seq: u64) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let dir = std::path::Path::new(path)
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    use std::os::unix::fs::DirBuilderExt;
+    let p = std::path::Path::new(path);
+    let target = if p.parent().is_none_or(|d| d.as_os_str().is_empty()) {
+        std::path::PathBuf::from(".").join(p)
+    } else {
+        p.to_path_buf()
+    };
+    let dir = target.parent().unwrap_or_else(|| std::path::Path::new("."));
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&dir)
+        .create(dir)
         .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    static SEQ_NONCE: AtomicU64 = AtomicU64::new(1);
-    let nonce = SEQ_NONCE.fetch_add(1, Ordering::Relaxed);
-    let tmp = dir.join(format!(".hb_seq.{}.{nonce}", std::process::id()));
-    let mut f = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&tmp)
-        .map_err(|e| format!("cannot open {}: {e}", tmp.display()))?;
-    if let Err(e) = f
-        .write_all(seq.to_string().as_bytes())
-        .and_then(|()| f.sync_all())
-    {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("cannot write/sync {}: {e}", tmp.display()));
+    // R17-T2-02: Route persistence through `secure_fs::atomic_write` for dirfd-anchored
+    // CSPRNG temp naming, O_NOFOLLOW/O_EXCL, fchmod 0600, renameat, and parent dir fsync.
+    match crate::secure_fs::atomic_write(
+        &target,
+        seq.to_string().as_bytes(),
+        0o600,
+        crate::secure_fs::TrustPolicy::spool(),
+    ) {
+        Ok(crate::secure_fs::WriteOutcome::PublishedDurable) => Ok(()),
+        Ok(crate::secure_fs::WriteOutcome::PublishedUnconfirmed) => Err(format!(
+            "renamed seq_file {} into place but parent directory fsync failed",
+            target.display()
+        )),
+        Ok(crate::secure_fs::WriteOutcome::NotPublished) => {
+            Err(format!("cannot publish seq_file {}", target.display()))
+        }
+        Err(e) => Err(format!(
+            "cannot persist seq_file {}: {e:#}",
+            target.display()
+        )),
     }
-    drop(f);
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("cannot rename {} into place: {e}", tmp.display()));
-    }
-    if let Ok(d) = std::fs::File::open(&dir) {
-        let _ = d.sync_all();
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1033,23 +1090,29 @@ mod tests {
 
     #[test]
     fn seq_persist_round_trips_and_climbs() {
-        let dir = std::env::temp_dir();
-        let path = dir
-            .join(format!("warden-hb-seq-{}", std::process::id()))
+        use std::os::unix::fs::PermissionsExt;
+        // R17-T2-02: World-writable /tmp itself must be rejected by secure_fs.
+        let unsafe_path = std::env::temp_dir()
+            .join(format!("warden-hb-seq-unsafe-{}", std::process::id()))
             .to_string_lossy()
             .into_owned();
-        let _ = std::fs::remove_file(&path);
-        // Absent file reads as 0; after persisting, it reads back the written value.
-        assert_eq!(read_seq(&path), 0);
+        assert!(persist_seq(&unsafe_path, 1).is_err());
+
+        let dir = std::env::temp_dir().join(format!("warden-hb-seq-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = dir.join("hb_seq").to_string_lossy().into_owned();
+        // Absent file reads as Ok(0); after persisting, it reads back the written value.
+        assert_eq!(read_seq(&path), Ok(0));
         assert!(persist_seq(&path, 7).is_ok());
-        assert_eq!(read_seq(&path), 7);
+        assert_eq!(read_seq(&path), Ok(7));
         assert!(persist_seq(&path, 8).is_ok());
-        assert_eq!(read_seq(&path), 8);
+        assert_eq!(read_seq(&path), Ok(8));
         // 0600 so the secret-adjacent seq isn't world-readable.
-        use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-        std::fs::remove_file(&path).ok();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1068,8 +1131,42 @@ mod tests {
         let path = blocker.join("hb_seq").to_string_lossy().into_owned();
         let why = persist_seq(&path, 1).expect_err("must not claim to have persisted");
         assert!(why.contains("cannot create"), "unexpected reason: {why}");
-        // read_seq still degrades to 0 rather than failing the beat.
-        assert_eq!(read_seq(&path), 0);
+        // R11-M-02: read_seq surfaces open/read/parse errors instead of resetting to 0.
+        assert!(read_seq(&path).is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn wave4_broker_healthy_flag_defaults_true_and_latches_false() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = format!("/tmp/warden-wave4-hb-dir-{}", std::process::id());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp hb dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+            .expect("chmod 0700 temp hb dir");
+        let seq_path = format!("{dir}/seq");
+        let cfg = Heartbeat {
+            url: "http://127.0.0.1:1/hb".into(),
+            interval_secs: 60,
+            api_key: None,
+            secret: None,
+            seq_file: seq_path,
+            tls_ca_file: None,
+            tls_cert_file: None,
+            tls_key_file: None,
+            tls_sni: None,
+            allow_public_plaintext: false,
+        };
+        let mut h = spawn(Some(cfg), "test-host".into())
+            .expect("spawn succeeds")
+            .expect("handle created");
+        assert!(h.broker_healthy(), "broker_healthy must default to true");
+        h.set_broker_healthy(false);
+        assert!(
+            !h.broker_healthy(),
+            "R10-H-01: broker_healthy must immediately latch false"
+        );
+        h.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

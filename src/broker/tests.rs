@@ -42,7 +42,7 @@ fn embedded_object_matches_the_pinned_manifest() {
     assert_eq!(manifest.sha256, PINNED_OBJECT_SHA256);
     assert_eq!(
         hex_lower(&PINNED_OBJECT_SHA256),
-        "c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6"
+        "78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90"
     );
     assert_eq!(
         verify_embedded_object().expect("verified manifest").len,
@@ -1319,6 +1319,72 @@ fn restricted_listener_rejects_world_modes_and_supports_group_mode() {
     let meta = std::fs::metadata(&path).expect("stat socket");
     assert_eq!(meta.mode() & 0o777, 0o660);
     assert_eq!(meta.gid(), egid);
+    drop(listener);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn systemd_fdnames_validation_matches_derived_socket_unit_name() {
+    let sock = Path::new("/run/warden-bpf/bpf.sock");
+    assert!(validate_listen_fdnames(sock, None).is_ok());
+    assert!(validate_listen_fdnames(sock, Some(std::ffi::OsStr::new(""))).is_ok());
+    assert!(validate_listen_fdnames(sock, Some(std::ffi::OsStr::new("warden-bpf.socket"))).is_ok());
+    for bad in [
+        "warden-priv.socket",
+        "warden-bpf.socket:other.socket",
+        "warden-bpf",
+    ] {
+        let err = validate_listen_fdnames(sock, Some(std::ffi::OsStr::new(bad)))
+            .expect_err("mismatched LISTEN_FDNAMES must be refused");
+        assert!(
+            err.to_string()
+                .contains("do not match expected socket unit"),
+            "{err}"
+        );
+    }
+    let priv_sock = Path::new("/run/warden-priv/priv.sock");
+    assert!(
+        validate_listen_fdnames(priv_sock, Some(std::ffi::OsStr::new("warden-priv.socket")))
+            .is_ok()
+    );
+}
+
+#[test]
+fn activated_listener_validation_checks_domain_entry_and_path_identity() {
+    let dir = fresh_temp_dir("activated");
+    let path = dir.join("broker.sock");
+    let egid = unsafe { libc::getegid() };
+    let listener =
+        bind_seqpacket_listener_restricted(&path, 0o660, Some(egid)).expect("bind listener");
+    validate_activated_seqpacket_listener(listener.as_raw_fd(), &path)
+        .expect("legitimately bound listener must validate");
+
+    let other_path = dir.join("other.sock");
+    let other = bind_seqpacket_listener_restricted(&other_path, 0o660, Some(egid))
+        .expect("bind other listener");
+    validate_activated_seqpacket_listener(other.as_raw_fd(), &path)
+        .expect_err("listener bound to another path must be refused");
+    drop(other);
+
+    // The on-disk socket entry is validated via parent_fd + fstatat
+    // (AT_SYMLINK_NOFOLLOW): wrong mode or a missing/replaced entry fails closed.
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o666))
+        .expect("widen socket mode");
+    let err = validate_activated_seqpacket_listener(listener.as_raw_fd(), &path)
+        .expect_err("on-disk world-readable socket mode must be refused");
+    assert!(err.to_string().contains("unsupported mode"), "{err}");
+    std::fs::remove_file(&path).expect("unlink original socket path");
+    let err = validate_activated_seqpacket_listener(listener.as_raw_fd(), &path)
+        .expect_err("missing on-disk socket entry must be refused");
+    assert!(
+        err.to_string().contains("fstatat on broker socket"),
+        "{err}"
+    );
+    let replacement = bind_seqpacket_listener_restricted(&path, 0o660, Some(egid))
+        .expect("bind replacement listener");
+    validate_activated_seqpacket_listener(replacement.as_raw_fd(), &path)
+        .expect("replacement listener at expected path validates");
+    drop(replacement);
     drop(listener);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -208,7 +208,16 @@ fn is_shell_or_offensive_lolbin(comm: &str) -> bool {
             | "awk"
             | "gawk"
             | "nsenter"
+            | "busybox"
+            | "toybox"
+            | "lua"
+            | "node"
+            | "nodejs"
     ) || c.starts_with("python")
+        || c.starts_with("perl")
+        || c.starts_with("ruby")
+        || c.starts_with("php")
+        || c.starts_with("lua")
 }
 
 fn is_web_or_app_server(comm: &str) -> bool {

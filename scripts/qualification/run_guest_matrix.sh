@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WARDEN-PRQ-01 — rc.10 five-guest kernel/enforcement matrix orchestrator.
+# WARDEN-PRQ-01 — rc.14 five-guest kernel/enforcement matrix orchestrator.
 #
 # Runs, on each named guest, the five durable harnesses that together make one
 # row:
@@ -14,7 +14,7 @@
 # and, when a WardenCloud binary is given, the three live cloud E2E tests
 # (including the signed freeze_cgroup/thaw_cgroup round-trip).
 #
-# The historical rc.6 eight_hook_matrix.py is not pushed: the rc.10 object has
+# The historical rc.6 eight_hook_matrix.py is not pushed: the rc.14 object has
 # thirty BPF-LSM hooks and the expanded matrix supersedes the eight-hook row.
 #
 # Every row is written to <evidence-root>/<guest>/ with one log per harness and
@@ -42,9 +42,9 @@ GUESTS=("$@")
 [ -x "$ARTIFACT" ] || { echo "artifact $ARTIFACT is not executable" >&2; exit 2; }
 [ -d "$TESTBINS" ] || { echo "test binary dir $TESTBINS is missing" >&2; exit 2; }
 
-EXPECTED_SHA="9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596"
-EXPECTED_OBJECT_SHA="c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6"
-EXPECTED_VERSION="warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)"
+EXPECTED_SHA="8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d"
+EXPECTED_OBJECT_SHA="78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90"
+EXPECTED_VERSION="warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)"
 SHA="$(sha256sum "$ARTIFACT" | cut -d' ' -f1)"
 [ "$SHA" = "$EXPECTED_SHA" ] || {
     echo "ERROR: artifact SHA-256 mismatch: expected $EXPECTED_SHA, got $SHA" >&2
@@ -128,9 +128,9 @@ for guest in "${GUESTS[@]}"; do
         cat "$out/rc.txt"
     } > "$out/ROW.txt"
 
-    pass_n=$(cat "$out"/*.log | grep -c 'EXECUTED AND PASSED')
-    fail_n=$(cat "$out"/*.log | grep -c 'EXECUTED AND FAILED')
-    blocked_n=$(cat "$out"/*.log | grep -c 'BLOCKED BY ENVIRONMENT')
+    pass_n=$(cat "$out"/*.log 2>/dev/null | grep -c 'EXECUTED AND PASSED' || true)
+    fail_n=$(cat "$out"/*.log 2>/dev/null | grep -c 'EXECUTED AND FAILED' || true)
+    blocked_n=$(cat "$out"/*.log 2>/dev/null | grep -c 'BLOCKED BY ENVIRONMENT' || true)
     {
         echo "guest=$guest"
         echo "pass=$pass_n"
@@ -141,7 +141,7 @@ for guest in "${GUESTS[@]}"; do
             rc_nonzero=1
         fi
         guest_ok=0
-        [ "$fail_n" -eq 0 ] && [ "$rc_nonzero" -eq 0 ] && guest_ok=1
+        [ "$fail_n" -eq 0 ] && [ "$blocked_n" -eq 0 ] && [ "$rc_nonzero" -eq 0 ] && guest_ok=1
         echo "verdict=$([ "$guest_ok" -eq 1 ] && echo PASS || echo FAIL)"
     } > "$out/RESULT.txt"
     echo "--- $guest: $pass_n PASS / $fail_n FAIL / $blocked_n BLOCKED"

@@ -49,18 +49,21 @@ impl Detector {
         // path (starts with '/') and the kernel 4-component ladder truncated its leading
         // prefix (e.g. `/etc/systemd/system` vs `/systemd/system/foo.service.d/override.conf`),
         // also test the trailing `(WARDEN_SVC_DEPTH - 1)` components at a boundary.
-        let truncated_ladder =
-            path_l.trim_start_matches('/').split('/').count() >= crate::events::WARDEN_SVC_DEPTH;
+        // R26-T3-01: Canonicalize `path_l` and each configured `persistence_dirs`
+        // entry BEFORE evaluating `truncated_ladder`, `persistence_match`, and `allow_paths`.
+        let path_canon = canonicalize_lexical_path(&path_l);
+        let truncated_ladder = path_canon.trim_start_matches('/').split('/').count()
+            >= crate::events::WARDEN_SVC_DEPTH;
         let in_persistence_dir = rules.persistence_dirs.iter().any(|d| {
-            let dl = d.to_ascii_lowercase();
-            if persistence_match(&path_l, &dl) {
+            let dl = canonicalize_lexical_path(&d.to_ascii_lowercase());
+            if persistence_match(&path_canon, &dl) {
                 return true;
             }
             if truncated_ladder && dl.starts_with('/') {
                 let parts: Vec<&str> = dl.trim_matches('/').split('/').collect();
                 if parts.len() >= 2 {
                     let suffix = parts[1..].join("/");
-                    return persistence_match(&path_l, &suffix);
+                    return persistence_match(&path_canon, &suffix);
                 }
             }
             false
@@ -77,11 +80,12 @@ impl Detector {
         // attacker who names their rogue unit `/etc/systemd/system/snap.evil.service`
         // would be silently allowlisted — snapd must be quieted by writer
         // provenance, never by a forgeable filename substring.
-        if rules
-            .allow_paths
-            .iter()
-            .any(|p| has_path_prefix(&path_l, &p.to_ascii_lowercase()))
-        {
+        if rules.allow_paths.iter().any(|p| {
+            has_path_prefix(
+                &path_canon,
+                &canonicalize_lexical_path(&p.to_ascii_lowercase()),
+            )
+        }) {
             return None;
         }
 
@@ -92,7 +96,16 @@ impl Detector {
         // identical write under /etc, or by any other actor, keeps full severity.
         // We key on the kernel-reported executable identity, not a forgeable
         // filename fragment.
-        let provenance = package_write_is_low_risk(proc.exe.as_deref().unwrap_or(""), &path);
+        // R26-T3-04: Verify host mount-namespace, root ownership, and kernel
+        // (dev, ino) binding before honoring the package-manager severity downgrade.
+        let svc_k_ino = e.actor_exe_file.map(|id| ExeIdentity {
+            dev: id.dev,
+            ino: id.ino,
+        });
+        let provenance = proc.exe.as_deref().is_some_and(|exe| {
+            package_write_is_low_risk(exe, &path_canon)
+                && self.verify_trusted_host_actor(exe, proc.pid, proc.cgroup.as_deref(), svc_k_ino)
+        });
         let mut severity_reason = "configured_severity";
         if provenance && severity > Severity::Medium {
             severity = Severity::Medium;

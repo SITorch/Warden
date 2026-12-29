@@ -5,11 +5,10 @@ status=`NOT_RUN — pre-registration draft; no authorized real host, baseline or
 > **Authorization gate.** This measurement is independent of the synthetic
 > 24 h soak and of the WardenCloud/SENTINEL delivery test. It may start only on
 > an explicitly authorized real host after every mandatory pre-start field in §3
-> is filled and signed. Do not touch soak VM `w-rc10-closeout-deb13`. If access
-> becomes available, start this measurement in parallel on its own host; the
-> 24 h clock cannot finish by the synthetic soak deadline
-> (`2026-12-24T22:44:14Z`) if started now, so the row stays `NOT_RUN` until the
-> full window completes and is analyzed.
+> is filled and signed. Do not touch historical soak VM `w-rc10-closeout-deb13`.
+> If access becomes available, start this measurement in parallel on its own
+> authorized host; the row stays `NOT_RUN` until the full 24 h window completes
+> and is analyzed.
 
 ## 1. Objective and non-claims
 
@@ -32,12 +31,12 @@ availability claim exists today.
 
 | Item | Required value |
 |---|---|
-| Candidate | `0.1.0-rc.10` (unpublished, unqualified source candidate) |
-| Binary | 11,155,672 bytes, SHA-256 `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596` |
-| eBPF object | 2,249,120 bytes, SHA-256 `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a `c05189a4cf75ef6d` |
-| Source digest | `2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3` |
-| SBOM | SHA-256 `dbdea939e37899cebb16cca7c1093d6e2114e01fa2ac475d4eae7610df3d5b1b` |
-| Version output | `warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)` |
+| Candidate | `0.1.0-rc.14` (unpublished, unqualified source candidate) |
+| Binary | 11,553,136 bytes, SHA-256 `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
+| eBPF object | 2,190,632 bytes, SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a `7cc7028511f5bce3` |
+| Source digest | `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867` |
+| SBOM | SHA-256 `8171e7477fb5e1f9b3ea0a8e1b96a351d751597017973a5de77c3cc72c4ba0b7` |
+| Version output | `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)` |
 
 Do not rebuild, run `make bpf`, or run `scripts/sync_provenance.py`; preserve
 artifact/object/SBOM bytes. Any identity difference invalidates the run.

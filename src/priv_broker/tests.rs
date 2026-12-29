@@ -138,7 +138,8 @@ fn signal_wire_values_are_only_kill_stop_continue() {
     assert_eq!(PrivSignal::from_u8(1), Ok(PrivSignal::Kill));
     assert_eq!(PrivSignal::from_u8(2), Ok(PrivSignal::Stop));
     assert_eq!(PrivSignal::from_u8(3), Ok(PrivSignal::Continue));
-    for raw in [0u8, 4, 9, 15, 19, 255] {
+    assert_eq!(PrivSignal::from_u8(4), Ok(PrivSignal::Term));
+    for raw in [0u8, 5, 9, 15, 19, 255] {
         assert!(
             matches!(
                 PrivSignal::from_u8(raw),
@@ -153,6 +154,8 @@ fn signal_wire_values_are_only_kill_stop_continue() {
     assert_eq!(PrivSignal::Kill.as_str(), "SIGKILL");
     assert_eq!(PrivSignal::Stop.as_str(), "SIGSTOP");
     assert_eq!(PrivSignal::Continue.as_str(), "SIGCONT");
+    assert_eq!(PrivSignal::Term.as_signal(), libc::SIGTERM);
+    assert_eq!(PrivSignal::Term.as_str(), "SIGTERM");
 }
 
 #[test]

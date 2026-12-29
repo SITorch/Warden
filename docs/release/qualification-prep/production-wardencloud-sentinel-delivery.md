@@ -5,9 +5,9 @@ status=`NOT_RUN — blocked; preparation only; no endpoint, tenant, credential, 
 > **Authorization gate.** Do not contact WardenCloud, SENTINEL, a production
 > endpoint, or any real host while executing this checklist. The item remains
 > `NOT_RUN` until every input in §2 is supplied in writing and the run is
-> explicitly authorized. Local loopback-fixture passes from the rc.10 campaign
-> are not production delivery and do not transfer. Production remains
-> **`NOT QUALIFIED`**.
+> explicitly authorized. Local loopback-fixture passes from the historical
+> rc.10 campaign are not production delivery and do not transfer to rc.14 (the historical rc.13 candidate `3e90970e…`, historical rc.12 candidate `c71522d2…` and historical rc.11 candidate `aff6aafa…` had no production delivery run and do not transfer either).
+> Production remains **`NOT QUALIFIED`**.
 
 ## 1. Scope and evidence boundary
 
@@ -44,7 +44,7 @@ stays `NOT_RUN`/`BLOCKED`; do not substitute placeholders or invent data.
 | A4 | SENTINEL endpoint (if in scope) | Authorized collector/heartbeat URL(s), verification and expected event/alert path, and whether the SENTINEL collector is separate from WardenCloud |
 | A5 | Credentials and trust material | WardenCloud node API key; heartbeat shared secret; mTLS CA, client certificate and key if mTLS is required/available; Ed25519 pinned public key for signed bundles if control plane is enabled |
 | A6 | Test data permission | Written approval to create recognizable synthetic test findings/alerts in that tenant and the retention/deletion rule afterwards |
-| A7 | Test host | Disposable or explicitly approved non-critical host with console/out-of-band recovery, root access for service install, NTP-synchronised clock, and confirmation that the soak VM `w-rc10-closeout-deb13` is not used |
+| A7 | Test host | Disposable or explicitly approved non-critical host with console/out-of-band recovery, root access for service install, NTP-synchronised clock, and confirmation that historical soak VM `w-rc10-closeout-deb13` is not used |
 | A8 | Contacts and rollback | Operator, reviewer, WardenCloud/SENTINEL contact, stop/de-escalation procedure, and how to disable/remove the test config |
 
 Never paste secrets into tickets, chat, logs, commits, or public evidence. Pass
@@ -53,13 +53,14 @@ must redact them.
 
 ## 3. Pre-run preconditions (host-side, no network yet)
 
-1. Confirm candidate identity matches the frozen rc.10 values: binary
-   11,155,672 bytes / SHA-256
-   `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596`;
-   object 2,249,120 bytes / SHA-256
-   `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6` /
-   FNV-1a `c05189a4cf75ef6d`; command output reports
-   `warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)`.
+1. Confirm candidate identity matches the recorded rc.14 values: binary
+   11,553,136 bytes / SHA-256
+   `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d` (portable
+   build with Zig 0.14.1 targeting glibc 2.34; highest required symbol
+   `GLIBC_2.34`); object 2,190,632 bytes / SHA-256
+   `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90` /
+   FNV-1a `7cc7028511f5bce3`; command output reports
+   `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`.
    Do not rebuild or run `make bpf`/`scripts/sync_provenance.py`; any mismatch
    blocks the run.
 2. Keep a default safe baseline: `mode = "observe"`, `arm = false`, all

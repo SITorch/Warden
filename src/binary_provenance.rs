@@ -36,7 +36,8 @@ const MAX_ENVIRON_READ: usize = 64 * 1024;
 /// Bounded `/proc/<pid>/maps` read cap (256 KiB).
 const MAX_MAPS_READ: usize = 256 * 1024;
 /// Bounded per-directory scan cap for SUID/SGID inventory.
-const MAX_DIR_ENTRIES: usize = 4096;
+// R28-T3-02: Raised from 4096 to 65536 (matching MAX_DPKG_MATCHED_FILES) so large /usr/bin directories never silently truncate.
+const MAX_DIR_ENTRIES: usize = 65_536;
 
 /// Linux `FS_IOC_GETFLAGS` (`_IOR('f', 1, long)` on x86_64/aarch64 = `0x80086601`).
 #[cfg(target_os = "linux")]
@@ -1142,6 +1143,8 @@ fn is_tracked_executable_prefix(path: &str) -> bool {
         || path.starts_with("/usr/bin/")
         || path.starts_with("/usr/sbin/")
         || path.starts_with("/usr/libexec/")
+        || path.starts_with("/lib64/")
+        || path.starts_with("/usr/lib64/")
         || path.starts_with("/lib/")
         || path.starts_with("/usr/lib/")
 }
@@ -1175,7 +1178,8 @@ pub fn is_container_cgroup(cgroup: Option<&str>) -> bool {
 fn is_staging_or_writable_path(path: &str) -> bool {
     // V9-M06: Match both bare staging/writable directories (e.g. `LD_LIBRARY_PATH=/tmp`)
     // and slash-delimited paths underneath them, normalizing trailing slashes.
-    let norm = path.trim_end_matches('/');
+    let canon = crate::detect::canonicalize_lexical_path(path);
+    let norm = canon.trim_end_matches('/');
     const PREFIXES: &[&str] = &[
         "/tmp",
         "/var/tmp",
@@ -1195,20 +1199,22 @@ fn is_staging_or_writable_path(path: &str) -> bool {
 /// cmdline fallback tokens (colon/space splitting, relative/`..`, bare staging
 /// dirs, and symlink resolution into staging dirs).
 fn is_untrusted_linker_value(trimmed: &str) -> bool {
-    trimmed.split([':', ' ']).any(|tok| {
-        if tok.is_empty() || !tok.starts_with('/') || tok.contains("..") {
-            return true;
-        }
-        if is_staging_or_writable_path(tok) {
-            return true;
-        }
-        if let Ok(canon) = fs::canonicalize(tok) {
-            if let Some(cs) = canon.to_str() {
-                return is_staging_or_writable_path(cs);
+    trimmed
+        .split(|c: char| c == ':' || c.is_ascii_whitespace())
+        .any(|tok| {
+            if tok.is_empty() || !tok.starts_with('/') || tok.contains("..") {
+                return true;
             }
-        }
-        false
-    })
+            if is_staging_or_writable_path(tok) {
+                return true;
+            }
+            if let Ok(canon) = fs::canonicalize(tok) {
+                if let Some(cs) = canon.to_str() {
+                    return is_staging_or_writable_path(cs);
+                }
+            }
+            false
+        })
 }
 
 // ── 5. Linker Abuse (`LD_PRELOAD`/`LD_AUDIT`) & Library Loading Anomalies ───
@@ -1619,12 +1625,7 @@ impl BinaryProvenanceEngine {
         if raw_path.is_empty() {
             return None;
         }
-        let proc_mnt = if pid > 1 {
-            fs::read_link(format!("/proc/{pid}/ns/mnt")).ok()
-        } else {
-            None
-        };
-        self.inspect_binary_for_pid_with_mnt(pid, raw_path, proc_mnt)
+        self.inspect_binary_for_pid_inner(pid, raw_path, false)
     }
 
     /// Warden's mount-namespace identity. Read once: a live process cannot change
@@ -1639,11 +1640,15 @@ impl BinaryProvenanceEngine {
         self.host_mnt_ns.clone()
     }
 
-    fn inspect_binary_for_pid_with_mnt(
+    /// R28-T3-01: Bracket BOTH `/proc/<pid>/ns/mnt` and `open("/proc/<pid>/exe")`
+    /// inside a single `st_before == st_after` `starttime_of(pid)` check so a
+    /// recycled container/chroot PID can never inherit a prior host process's
+    /// mount namespace identity.
+    fn inspect_binary_for_pid_inner(
         &mut self,
         pid: u32,
         raw_path: &str,
-        proc_mnt: Option<std::path::PathBuf>,
+        require_mnt_ns: bool,
     ) -> Option<BinaryProvenanceRecord> {
         if raw_path.is_empty() {
             return None;
@@ -1651,6 +1656,11 @@ impl BinaryProvenanceEngine {
         let is_deleted = raw_path.ends_with(" (deleted)");
         if pid > 1 {
             let host_mnt = self.host_mount_namespace();
+            let st_before = crate::events::starttime_of(pid);
+            let proc_mnt = fs::read_link(format!("/proc/{pid}/ns/mnt")).ok();
+            if require_mnt_ns && proc_mnt.is_none() {
+                return None;
+            }
             let known_foreign_mnt_ns = match (&host_mnt, &proc_mnt) {
                 (Some(a), Some(b)) => a != b,
                 _ => false,
@@ -1663,6 +1673,10 @@ impl BinaryProvenanceEngine {
                 .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
                 .open(&proc_exe)
             {
+                let st_after = crate::events::starttime_of(pid);
+                if st_before.is_none() || st_before != st_after {
+                    return None;
+                }
                 let same_mnt_ns = match (&host_mnt, &proc_mnt) {
                     (Some(a), Some(b)) => a == b,
                     _ => false,
@@ -1675,7 +1689,7 @@ impl BinaryProvenanceEngine {
             // W8-M48 / V9-M07: Never fall back to host-namespace path lookup when the
             // process is in a different mount namespace or its mount namespace could not
             // be verified while `/proc/<pid>` still exists.
-            if known_foreign_mnt_ns {
+            if known_foreign_mnt_ns || require_mnt_ns {
                 return None;
             }
             if proc_mnt.is_none() && Path::new(&format!("/proc/{pid}")).exists() {
@@ -1687,9 +1701,10 @@ impl BinaryProvenanceEngine {
         self.inspect_binary(raw_path)
     }
 
-    /// V9-M07: Container-aware variant of `inspect_binary_for_pid` that refuses
-    /// host-filesystem fallback when a container-cgroup process exited before
-    /// `/proc/<pid>/ns/mnt` could be read.
+    /// V9-M07 / R28-T3-01: Container-aware variant of `inspect_binary_for_pid`
+    /// that refuses host-filesystem fallback when a container-cgroup process
+    /// exited before `/proc/<pid>/ns/mnt` could be read, while still keeping the
+    /// namespace read inside the `starttime` bracket.
     pub fn inspect_binary_for_pid_in_cgroup(
         &mut self,
         pid: u32,
@@ -1699,14 +1714,8 @@ impl BinaryProvenanceEngine {
         if raw_path.is_empty() {
             return None;
         }
-        if pid > 1 && is_container_cgroup(cgroup) {
-            // The namespace is read here because this branch must fail closed
-            // when it cannot be read; it is then reused instead of read again.
-            let proc_mnt = fs::read_link(format!("/proc/{pid}/ns/mnt")).ok();
-            proc_mnt.as_ref()?;
-            return self.inspect_binary_for_pid_with_mnt(pid, raw_path, proc_mnt);
-        }
-        self.inspect_binary_for_pid(pid, raw_path)
+        let require_mnt = pid > 1 && is_container_cgroup(cgroup);
+        self.inspect_binary_for_pid_inner(pid, raw_path, require_mnt)
     }
 
     fn inspect_opened_file(
@@ -1959,21 +1968,37 @@ impl BinaryProvenanceEngine {
         // W8-M51 / V9-M07: Namespace `path_snapshots` by `(mntns_ino, path)` so
         // container executions never poison or collide with host system-binary drift
         // baselines. Never fall back to host `/proc/self/ns/mnt` for container cgroups.
-        let mntns_ino = fs::read_link(format!("/proc/{}/ns/mnt", proc.pid))
-            .ok()
-            .or_else(|| {
-                if is_container_cgroup(proc.cgroup.as_deref()) {
-                    None
-                } else {
-                    fs::read_link("/proc/self/ns/mnt").ok()
-                }
-            })
-            .and_then(|p| {
-                let s = p.to_str()?;
-                let start = s.find(":[")? + 2;
-                let end = s[start..].find(']')? + start;
-                s[start..end].parse::<u64>().ok()
-            });
+        // R28-T3-03: Never fall back to host `/proc/self/ns/mnt` when `/proc/{pid}/ns/mnt`
+        // is unreadable (e.g. short-lived unshare -m / bwrap / PrivateTmp processes), so
+        // private-mount-namespace binaries never poison host drift baselines.
+        // R41-T2-02: Bracket `/proc/{pid}/ns/mnt` read with `starttime_of(proc.pid)`
+        // before and after so a recycled PID in another mount namespace cannot poison
+        // `path_snapshots` drift baselines.
+        let mntns_ino = {
+            let st_before = proc
+                .starttime
+                .map(|st| crate::events::starttime_of(proc.pid) == Some(st))
+                .unwrap_or(true);
+            let link = if st_before {
+                fs::read_link(format!("/proc/{}/ns/mnt", proc.pid)).ok()
+            } else {
+                None
+            };
+            let st_after = proc
+                .starttime
+                .map(|st| crate::events::starttime_of(proc.pid) == Some(st))
+                .unwrap_or(true);
+            if st_before && st_after {
+                link.and_then(|p| {
+                    let s = p.to_str()?;
+                    let start = s.find(":[")? + 2;
+                    let end = s[start..].find(']')? + start;
+                    s[start..end].parse::<u64>().ok()
+                })
+            } else {
+                None
+            }
+        };
         let snap_key = (mntns_ino, r.path.clone());
         let is_verified_sys = matches!(
             r.trust_tier,
@@ -2116,16 +2141,60 @@ pub fn check_ld_so_preload_path(path: &Path) -> Option<ProvenanceAlert> {
     }
 
     const MAX_PRELOAD_BYTES: u64 = 65_536;
-    let preload_text = fs::OpenOptions::new()
+    // R41-T2-07: Fail visibly when `/etc/ld.so.preload` exists (symlink_metadata
+    // succeeded) but open/read fails (e.g. TOCTOU ELOOP symlink swap or EACCES).
+    let file = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
-        .ok()
-        .and_then(|f| {
-            let mut buf = Vec::new();
-            f.take(MAX_PRELOAD_BYTES).read_to_end(&mut buf).ok()?;
-            Some(String::from_utf8_lossy(&buf).into_owned())
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Some(ProvenanceAlert {
+                kind: "etc_ld_so_preload_symlink",
+                mitre_technique: "T1574.006",
+                severity: Severity::Critical,
+                path: path.display().to_string(),
+                trust_tier: BinaryTrustTier::PackageIntegrityMismatch,
+                lineage_risk: "global_linker_hijack_symlink",
+                summary: format!("{} became a symlink during open (ELOOP)", path.display()),
+                sha256: None,
+                build_id: None,
+                package_owner: None,
+            });
+        }
+        Err(e) => {
+            return Some(ProvenanceAlert {
+                kind: "etc_ld_so_preload_unreadable",
+                mitre_technique: "T1574.006",
+                severity: Severity::Critical,
+                path: path.display().to_string(),
+                trust_tier: BinaryTrustTier::PackageIntegrityMismatch,
+                lineage_risk: "global_linker_hijack_unreadable",
+                summary: format!("{} exists but could not be opened: {}", path.display(), e),
+                sha256: None,
+                build_id: None,
+                package_owner: None,
+            });
+        }
+    };
+    let mut buf = Vec::new();
+    if let Err(e) = file.take(MAX_PRELOAD_BYTES).read_to_end(&mut buf) {
+        return Some(ProvenanceAlert {
+            kind: "etc_ld_so_preload_unreadable",
+            mitre_technique: "T1574.006",
+            severity: Severity::Critical,
+            path: path.display().to_string(),
+            trust_tier: BinaryTrustTier::PackageIntegrityMismatch,
+            lineage_risk: "global_linker_hijack_unreadable",
+            summary: format!("{} exists but could not be read: {}", path.display(), e),
+            sha256: None,
+            build_id: None,
+            package_owner: None,
         });
+    }
+    let preload_text = Some(String::from_utf8_lossy(&buf).into_owned());
     if let Some(content) = preload_text {
         let entries: Vec<&str> = content
             .lines()
@@ -2413,7 +2482,15 @@ fn scan_dirs_for_suid_and_caps(
         let Ok(rd) = fs::read_dir(dir) else {
             continue;
         };
-        for entry in rd.flatten().take(MAX_DIR_ENTRIES) {
+        let mut dir_seen = 0usize;
+        for entry in rd.flatten() {
+            dir_seen += 1;
+            if dir_seen > MAX_DIR_ENTRIES {
+                log::warn!(
+                    "binary_provenance: directory `{dir}` exceeded MAX_DIR_ENTRIES ({MAX_DIR_ENTRIES}); SUID/capability scan truncated"
+                );
+                break;
+            }
             let p = entry.path();
             // Never follow a symlink: `lstat` is only a hint for the memo, and
             // the slow path still opens with O_NOFOLLOW.

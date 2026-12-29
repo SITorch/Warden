@@ -113,14 +113,31 @@ impl ProcReader {
     /// into the optional fields as ordinary absence.
     pub fn metadata(&self, pid: u32) -> ProcMetadata {
         let Some(client) = &self.broker else {
+            // R21-T2-03: Bracket local `/proc/<pid>` reads with pre/post `starttime`
+            // so a PID recycled mid-read never mixes attributes from two processes.
+            let st_before = crate::events::starttime_of(pid);
+            let uid = crate::procscan::uid_of(pid);
+            let comm = crate::procscan::comm_of(pid);
+            let exe = crate::events::exe_of(pid);
+            let cgroup = crate::events::cgroup_of(pid);
+            let cmdline = crate::events::cmdline_of(pid);
+            let st_after = crate::events::starttime_of(pid);
+            // R31-T3-03: Reject any pre/post starttime mismatch including None -> Some spawn.
+            if st_before != st_after {
+                return ProcMetadata {
+                    pid,
+                    unavailable: true,
+                    ..ProcMetadata::default()
+                };
+            }
             return ProcMetadata {
                 pid,
-                starttime: None,
-                uid: crate::procscan::uid_of(pid),
-                comm: crate::procscan::comm_of(pid),
-                exe: crate::events::exe_of(pid),
-                cgroup: crate::events::cgroup_of(pid),
-                cmdline: crate::events::cmdline_of(pid),
+                starttime: st_before,
+                uid,
+                comm,
+                exe,
+                cgroup,
+                cmdline,
                 unavailable: false,
             };
         };

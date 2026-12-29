@@ -1,0 +1,206 @@
+base=/root/warden-lsm-rc8-6t5lvnd1 guard_root=/tmp/warden-lsm-rc8-xsi5c4od started=2026-12-29T11:34:46+0000
+CLASSIFICATION: EXECUTED AND PASSED | lsm.environment | root, active bpf LSM, python3, setpriv, no competing agent; kernel=6.12.122+deb13-amd64 lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+CLASSIFICATION: EXECUTED AND PASSED | lsm.artifact_identity | warden sha256=25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1 matches the rc.14 qualification candidate
+kernel=6.12.122+deb13-amd64 lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+sink_port=34251
+CLASSIFICATION: EXECUTED AND PASSED | lsm.config.shadow_check | warden --config ... --check --strict accepted arm=false
+CLASSIFICATION: EXECUTED AND PASSED | lsm.config.armed_check | warden --config ... --check --strict accepted arm=true
+warden_pid=1798 tag=shadow
+CLASSIFICATION: EXECUTED AND PASSED | lsm.agent.shadow_start | startup staged guarded inodes and entered event loop with arm=false
+CLASSIFICATION: EXECUTED AND PASSED | lsm.agent.btf_selected | inode_setattr=warden_guard_inode_setattr; inode_setxattr=warden_guard_inode_setxattr; inode_removexattr=warden_guard_inode_removexattr; bpf=warden_guard_bpf
+CLASSIFICATION: EXECUTED AND PASSED | lsm.agent.base_lsm_hooks | all 7 base guarded-file hooks ATTACHED
+CLASSIFICATION: EXECUTED AND PASSED | lsm.agent.critical_lsm_hooks | all 22 critical additive LSM hooks attached
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_receive.optional_attached | warden_on_file_receive attached on lsm/file_receive
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_open.shadow_allowed | open_read=ok; open_write=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_open.shadow_event | open_read=endpoint:access_denied:hook=open,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=142; open_write=endpoint:access_denied:hook=open,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=142
+CLASSIFICATION: EXECUTED AND PASSED | lsm.mmap_file.shadow_allowed | mmap_read=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.mmap_file.shadow_event | mmap_read=endpoint:access_denied:hook=mmap,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=143
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_unlink.shadow_allowed | unlink_probe=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_unlink.shadow_event | unlink_probe=endpoint:access_denied:hook=unlink,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=144
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rename.shadow_allowed | rename_old_dentry=ok; rename_new_dentry=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rename.shadow_event | rename_old_dentry=endpoint:access_denied:hook=rename,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=145; rename_new_dentry=endpoint:access_denied:hook=rename,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=145
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_link.shadow_allowed | link_probe=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_link.shadow_event | link_probe=endpoint:access_denied:hook=rename,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=146
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setattr.shadow_allowed | chmod=ok; truncate=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setattr.shadow_event | chmod=endpoint:access_denied:hook=setattr,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=147; truncate=endpoint:access_denied:hook=setattr,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=147
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_permission.shadow_allowed | permission_read_preopened=ok; permission_write_preopened=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_permission.shadow_event | permission_read_preopened=endpoint:access_denied:hook=permission,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=148; permission_write_preopened=endpoint:access_denied:hook=permission,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=148
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_mprotect.shadow_allowed | mprotect_existing_mapping=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_mprotect.shadow_event | mprotect_existing_mapping=endpoint:access_denied:hook=mprotect,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=149
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rmdir.shadow_allowed | rmdir_guarded_ancestor=errno=39
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rmdir.shadow_event | rmdir_guarded_ancestor=endpoint:access_denied:hook=unlink,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=150
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setxattr.shadow_allowed | setxattr=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setxattr.shadow_event | setxattr=endpoint:access_denied:hook=setattr,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=152
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_removexattr.shadow_allowed | removexattr=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_removexattr.shadow_event | removexattr=endpoint:access_denied:hook=setattr,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=153
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_ioctl.shadow_allowed | ioctl_setflags_preopened=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_ioctl.shadow_event | ioctl_setflags_preopened=endpoint:file_tamper:hook=setattr,reason=abnormal_truncate_burst,guarded_ino=154
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_getattr.shadow_allowed | stat_guarded=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_getattr.shadow_event | stat_guarded=endpoint:access_denied:hook=getattr,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=155
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_receive.shadow_allowed | scm_rights_fd=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_receive.shadow_event | scm_rights_fd=endpoint:access_denied:hook=open,intent=read|write,denied=False,reason=guarded_access_shadow,guarded_ino=156
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.shadow_allowed | bind_mount_guarded_target=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.shadow_event | bind_mount_guarded_target=hook=mount,intent=write,denied=False,reason=guarded_access_shadow
+CLASSIFICATION: EXECUTED AND PASSED | lsm.move_mount.shadow_allowed | move_mount_guarded_target=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.move_mount.shadow_event | move_mount_guarded_target=hook=mount,intent=write,denied=False,reason=guarded_access_shadow
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_umount.shadow_allowed | umount_guarded_root=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_umount.shadow_event | umount_guarded_root=hook=mount,intent=write,denied=False,reason=guarded_access_shadow
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.allow_root_shadow_allowed | allow_root=true target root bind mount allowed in shadow: ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.allow_root_shadow_event | mount finding emitted for allow_root=true target ino=161
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_pivotroot.shadow_allowed | pivot_root in private namespace: ok=True errno=0
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_pivotroot.shadow_event | pivot_root shadow mount finding emitted
+CLASSIFICATION: EXECUTED AND PASSED | lsm.taint.clean_authorized_exe_allowed_shadow | clean authorized_exe open ok=True unexpected_findings=0
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bprm_check_security.unsafe_exec_taint_shadow | uid=65534 direct={'ok': True} findings=2
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bprm_committing_creds.unsafe_exec_taint_shadow | unsafe-exec taint set/retained -> guarded open allowed+shadow
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_alloc.fork_taint_propagation_shadow | forked child={'ok': True} findings=2
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_prctl.prctl_mm_taints_tgid_shadow | prctl_rc=0 prctl_errno=0 open={'ok': True} finding=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bprm_committing_creds.clean_exec_clears_taint_shadow | prctl_rc=0 prctl_errno=0 post_clean_exec_open={'ok': True}
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_prctl.protected_tgid_shadow_allowed | exe=/root/warden-lsm-rc8-6t5lvnd1/prot-python ready=True reloaded=True prctl_rc=0 prctl_errno=0 result={'prctl_rc': 0, 'prctl_errno': 0, 'prctl_denied': False, 'subcmd': 15, 'uid': 0}
+CLASSIFICATION: EXECUTED AND PASSED | lsm.ptrace_access_check.protected_target_shadow | comm=python3 reloaded=True ptrace_attach shadow rc=0 errno=0
+CLASSIFICATION: EXECUTED AND PASSED | lsm.ptrace_traceme.protected_child_shadow | ready=True reloaded=True result={'uid': 65534, 'ok': True, 'errno': 0}
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_kill.protected_fatal_shadow_allowed | comm=python3 SIGTERM ok=True errno=None; died=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf_map.foreign_map_write_denied_shadow | map_id=389 foreign BPF_MAP_GET_FD_BY_ID rc=-1 errno=1
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf_map.foreign_map_write_event_shadow | BPFLOAD finding bpf_cmd=2 emitted
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf_map.unrelated_allowed_shadow | non-Warden map update rc=0 errno=0
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf.map_freeze_shadow | BPF_MAP_FREEZE rc=0 errno=0
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf.map_freeze_event_shadow | BPFLOAD finding bpf_cmd=22 emitted
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf.link_detach_shadow | BPF_LINK_DETACH shadow kernel-error rc=-1 errno=22 (not guard EPERM)
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf.link_detach_event_shadow | BPFLOAD finding bpf_cmd=34 emitted
+CLASSIFICATION: EXECUTED AND PASSED | lsm.socket_create.no_containment_allowed_shadow | AF_PACKET SOCK_RAW without containment allowed
+shadow_phase=complete
+CLASSIFICATION: EXECUTED AND PASSED | lsm.reload.arm_true | SIGHUP reload reported guarding with arm=true
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_open.armed_denied | open_read=EPERM; open_write=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_open.armed_event | open_read=endpoint:access_denied:hook=open,intent=read,denied=True,reason=guarded_access_denied,guarded_ino=142; open_write=endpoint:access_denied:hook=open,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=142
+CLASSIFICATION: EXECUTED AND PASSED | lsm.mmap_file.armed_denied | mmap_read=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.mmap_file.armed_event | mmap_read=endpoint:access_denied:hook=mmap,intent=read,denied=True,reason=guarded_access_denied,guarded_ino=143
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_unlink.armed_denied | unlink_probe=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_unlink.armed_event | unlink_probe=endpoint:access_denied:hook=unlink,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=144
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rename.armed_denied | rename_old_dentry=EPERM; rename_new_dentry=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rename.armed_event | rename_old_dentry=endpoint:access_denied:hook=rename,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=145; rename_new_dentry=endpoint:access_denied:hook=rename,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=145
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_link.armed_denied | link_probe=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_link.armed_event | link_probe=endpoint:access_denied:hook=rename,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=146
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setattr.armed_denied | chmod=EPERM; truncate=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setattr.armed_event | chmod=endpoint:access_denied:hook=setattr,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=147; truncate=endpoint:access_denied:hook=setattr,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=147
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_permission.armed_denied | permission_read_preopened=EPERM; permission_write_preopened=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_permission.armed_event | permission_read_preopened=endpoint:access_denied:hook=permission,intent=read,denied=True,reason=guarded_access_denied,guarded_ino=148; permission_write_preopened=endpoint:access_denied:hook=permission,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=148
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_mprotect.armed_denied | mprotect_existing_mapping=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_mprotect.armed_event | mprotect_existing_mapping=endpoint:access_denied:hook=mprotect,intent=read,denied=True,reason=guarded_access_denied,guarded_ino=149
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rmdir.armed_denied | rmdir_guarded_ancestor=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rmdir.armed_event | rmdir_guarded_ancestor=endpoint:access_denied:hook=unlink,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=150
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setxattr.armed_denied | setxattr=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setxattr.armed_event | setxattr=endpoint:access_denied:hook=setattr,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=152
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_removexattr.armed_denied | removexattr=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_removexattr.armed_event | removexattr=endpoint:access_denied:hook=setattr,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=153
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_ioctl.armed_denied | ioctl_setflags_preopened=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_ioctl.armed_event | ioctl_setflags_preopened=endpoint:access_denied:hook=setattr,intent=write,denied=True,reason=guarded_access_denied,guarded_ino=154
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_getattr.armed_denied | stat_guarded=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_getattr.armed_event | stat_guarded=endpoint:access_denied:hook=getattr,intent=read,denied=True,reason=guarded_access_denied,guarded_ino=155
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_receive.armed_denied | scm_rights_fd=fd_not_delivered(msg_flags=0x8,anc_len=0); state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_receive.armed_event | scm_rights_fd=endpoint:access_denied:hook=open,intent=read|write,denied=True,reason=guarded_access_denied,guarded_ino=156
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.armed_denied | bind_mount_guarded_target=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.armed_event | bind_mount_guarded_target=hook=mount,intent=write,denied=True,reason=guarded_access_denied
+CLASSIFICATION: EXECUTED AND PASSED | lsm.move_mount.armed_denied | move_mount_guarded_target=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.move_mount.armed_event | move_mount_guarded_target=hook=mount,intent=write,denied=True,reason=guarded_access_denied
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_umount.armed_denied | umount_guarded_root=EPERM; state_intact=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_umount.armed_event | umount_guarded_root=hook=mount,intent=write,denied=True,reason=guarded_access_denied
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.allow_root_denied | allow_root=true target root bind mount: EPERM
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.allow_root_armed_event | mount finding emitted for allow_root=true target ino=161
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_pivotroot.armed_denied | pivot_root ok=False errno=1
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_pivotroot.armed_event | pivot_root armed mount finding emitted
+CLASSIFICATION: EXECUTED AND PASSED | lsm.taint.clean_authorized_exe_allowed_armed | clean authorized_exe open ok=True unexpected_findings=0
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bprm_check_security.unsafe_exec_taint_armed | uid=65534 direct={'ok': False, 'errno': 1} findings=2
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bprm_committing_creds.unsafe_exec_taint_armed | unsafe-exec taint set/retained -> guarded open EPERM
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_alloc.fork_taint_propagation_armed | forked child={'ok': False, 'errno': 1} findings=2
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_prctl.prctl_mm_taints_tgid_armed | prctl_rc=0 prctl_errno=0 open={'ok': False, 'errno': 1} finding=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bprm_committing_creds.clean_exec_clears_taint_armed | prctl_rc=0 prctl_errno=0 post_clean_exec_open={'ok': True}
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_prctl.protected_tgid_denied_armed | exe=/root/warden-lsm-rc8-6t5lvnd1/prot-python ready=True reloaded=True prctl_rc=-1 prctl_errno=1 result={'prctl_rc': -1, 'prctl_errno': 1, 'prctl_denied': True, 'subcmd': 15, 'uid': 0}
+CLASSIFICATION: EXECUTED AND PASSED | lsm.ptrace_access_check.protected_target_armed | comm=python3 reloaded=True ptrace_attach rc=-1 errno=1
+CLASSIFICATION: EXECUTED AND PASSED | lsm.ptrace_access_check.unrelated_allowed_armed | comm=python3 unprotected root target ptrace_attach rc=0 errno=0
+CLASSIFICATION: EXECUTED AND PASSED | lsm.ptrace_traceme.protected_child_armed | ready=True reloaded=True result={'uid': 65534, 'ok': False, 'errno': 1}
+CLASSIFICATION: EXECUTED AND PASSED | lsm.ptrace_traceme.unrelated_allowed_armed | unprotected root child ok=True errno=None
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_kill.protected_fatal_denied_armed | comm=python3 SIGTERM ok=False errno=1; SIGKILL ok=False errno=1; alive=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_kill.benign_sigcont_allowed_armed | SIGCONT ok=True errno=None; alive=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.task_kill.unrelated_allowed_armed | comm=python3 unprotected root /bin/sleep SIGTERM ok=True errno=None; died=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf_map.foreign_map_write_denied_armed | map_id=389 foreign BPF_MAP_GET_FD_BY_ID rc=-1 errno=1
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf_map.foreign_map_write_event_armed | BPFLOAD finding bpf_cmd=2 emitted
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf_map.unrelated_allowed_armed | non-Warden map update rc=0 errno=0
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf.map_freeze_armed | BPF_MAP_FREEZE rc=-1 errno=1
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf.map_freeze_event_armed | BPFLOAD finding bpf_cmd=22 emitted
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf.link_detach_armed | BPF_LINK_DETACH rc=-1 errno=1
+CLASSIFICATION: EXECUTED AND PASSED | lsm.bpf.link_detach_event_armed | BPFLOAD finding bpf_cmd=34 emitted
+CLASSIFICATION: EXECUTED AND PASSED | lsm.socket_create.no_containment_allowed_armed | AF_PACKET SOCK_RAW without containment allowed
+NOT_RUN | lsm.socket_create.containment_armed_denied | CFG_CONTAINMENT_ARM is set only through the signed containment control path; not engaged by this local harness
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_open.authorized_allowed | uid=65534 ok=True errno=None
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_open.unrelated_allowed | unrelated open O_RDWR allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.mmap_file.authorized_allowed | uid=65534 ok=True errno=None
+CLASSIFICATION: EXECUTED AND PASSED | lsm.mmap_file.unrelated_allowed | unrelated mmap PROT_READ allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_unlink.authorized_allowed | uid=65534 ok=True errno=None stat_absent=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_unlink.unrelated_allowed | unrelated unlink allowed and removed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rename.authorized_allowed | uid=65534 ok=True src_absent=True dst_ino_ok=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rename.unrelated_allowed | unrelated rename allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_link.authorized_allowed | uid=65534 ok=True probe_absent=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_link.unrelated_allowed | unrelated hardlink allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setattr.authorized_allowed | uid=65534 ok=True mode=0o640 size=4 stat_ok=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setattr.unrelated_allowed | unrelated chmod+truncate allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_permission.authorized_allowed | uid=65534 ok=True errno=None
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_permission.unrelated_allowed | unrelated pre-opened fd read+write allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_mprotect.authorized_allowed | uid=65534 ok=True errno=None
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_mprotect.unrelated_allowed | unrelated mmap+mprotect allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rmdir.authorized_allowed | uid=65534 ok=False errno=39 state_ok=True
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rmdir.unrelated_allowed | unrelated rmdir of empty dir allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setxattr.authorized_allowed | uid=65534 ok=True errno=None child_get=True value=31
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setxattr.unrelated_allowed | unrelated setxattr allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_removexattr.authorized_allowed | set_ok=True remove_ok=True get_ok=False get_errno=61
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_removexattr.unrelated_allowed | unrelated removexattr allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_ioctl.authorized_allowed | uid=65534 ok=True errno=None
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_ioctl.unrelated_allowed | unrelated FS_IOC_SETFLAGS(0) non-guard result=(True, None, None)
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_getattr.authorized_allowed | uid=65534 ok=True ino=155 expected_ino=155
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_getattr.unrelated_allowed | unrelated stat allowed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_receive.authorized_allowed | uid=65534 fd_received=True errno=None
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_receive.unrelated_allowed | unrelated SCM_RIGHTS descriptor delivered
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.unrelated_allowed_armed | unrelated mount+umount under /root allowed while armed
+CLASSIFICATION: EXECUTED AND PASSED | lsm.reload.arm_false | SIGHUP reload reported guarding with arm=false
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_open.disarm_allowed | open_read=ok; open_write=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_open.disarm_event | open_read=endpoint:access_denied:hook=open,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=142; open_write=endpoint:access_denied:hook=open,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=142
+CLASSIFICATION: EXECUTED AND PASSED | lsm.mmap_file.disarm_allowed | mmap_read=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.mmap_file.disarm_event | mmap_read=endpoint:access_denied:hook=mmap,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=143
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_unlink.disarm_allowed | unlink_probe=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_unlink.disarm_event | unlink_probe=endpoint:access_denied:hook=unlink,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=144
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rename.disarm_allowed | rename_old_dentry=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rename.disarm_event | rename_old_dentry=endpoint:access_denied:hook=rename,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=145
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_link.disarm_allowed | link_probe=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_link.disarm_event | link_probe=endpoint:access_denied:hook=rename,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=146
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setattr.disarm_allowed | chmod=ok; truncate=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setattr.disarm_event | chmod=endpoint:access_denied:hook=setattr,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=147; truncate=endpoint:access_denied:hook=setattr,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=147
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_permission.disarm_allowed | permission_read_preopened=ok; permission_write_preopened=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_permission.disarm_event | permission_read_preopened=endpoint:access_denied:hook=permission,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=148; permission_write_preopened=endpoint:access_denied:hook=permission,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=148
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_mprotect.disarm_allowed | mprotect_existing_mapping=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_mprotect.disarm_event | mprotect_existing_mapping=endpoint:access_denied:hook=mprotect,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=149
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rmdir.disarm_allowed | rmdir_guarded_ancestor=errno=39
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_rmdir.disarm_event | rmdir_guarded_ancestor=endpoint:access_denied:hook=unlink,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=150
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setxattr.disarm_allowed | setxattr=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_setxattr.disarm_event | setxattr=endpoint:access_denied:hook=setattr,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=152
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_removexattr.disarm_allowed | removexattr=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_removexattr.disarm_event | removexattr=endpoint:access_denied:hook=setattr,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=153
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_ioctl.disarm_allowed | ioctl_setflags_preopened=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_ioctl.disarm_event | ioctl_setflags_preopened=endpoint:access_denied:hook=setattr,intent=write,denied=False,reason=guarded_access_shadow,guarded_ino=154
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_getattr.disarm_allowed | stat_guarded=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.inode_getattr.disarm_event | stat_guarded=endpoint:access_denied:hook=getattr,intent=read,denied=False,reason=guarded_access_shadow,guarded_ino=155
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_receive.disarm_allowed | scm_rights_fd=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_receive.disarm_event | scm_rights_fd=endpoint:access_denied:hook=open,intent=read|write,denied=False,reason=guarded_access_shadow,guarded_ino=156
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.disarm_allowed | bind_mount_guarded_target=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.disarm_event | bind_mount_guarded_target=hook=mount,intent=write,denied=False,reason=guarded_access_shadow
+CLASSIFICATION: EXECUTED AND PASSED | lsm.move_mount.disarm_allowed | move_mount_guarded_target=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.move_mount.disarm_event | move_mount_guarded_target=hook=mount,intent=write,denied=False,reason=guarded_access_shadow
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_umount.disarm_allowed | umount_guarded_root=ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_umount.disarm_event | umount_guarded_root=hook=mount,intent=write,denied=False,reason=guarded_access_shadow
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.allow_root_disarm_allowed | allow_root=true target root bind mount allowed in shadow: ok
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_mount.allow_root_disarm_event | mount finding emitted for allow_root=true target ino=161
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_pivotroot.disarm_allowed | pivot_root after disarm: ok=True errno=0
+CLASSIFICATION: EXECUTED AND PASSED | lsm.sb_pivotroot.disarm_event | pivot_root disarm mount finding emitted
+CLASSIFICATION: EXECUTED AND PASSED | lsm.file_permission.content_intact | guarded payload readable and unchanged through pre-opened fd after disarm
+executed_passed=195 executed_failed=0 blocked=0
+RESULT thirty-hook-matrix DONE
+=== leftover test processes ===
+none
+PUBLISHED=/root/qual/lsm-evidence

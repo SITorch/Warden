@@ -251,6 +251,11 @@ pub struct ProcessIdentityEngine {
     records: HashMap<ProcessKey, CanonicalProcessIdentity>,
     /// Fast lookup from currently active `pid -> ProcessKey`.
     active_by_pid: HashMap<u32, ProcessKey>,
+    /// Removed `records` entries since the last hash-table compaction. Every
+    /// removal leaves a hashbrown tombstone; tracking churn lets
+    /// `compact_records_if_needed` rebuild the table before tombstones exhaust
+    /// usable capacity and force an oversized resize.
+    tombstone_debt: usize,
 }
 
 impl ProcessIdentityEngine {
@@ -302,7 +307,13 @@ impl ProcessIdentityEngine {
                 enrich_k8s_workload_from_proc(cctx, pid);
             }
             let pid_ns = read_pid_ns_inode(pid);
-            let exe_inode = stat_exe_inode(exe.as_deref());
+            let exe_inode = stat_proc_exe_inode(pid);
+            // R22-T2-05 / R28-T3-06: Re-verify starttime after reading all /proc/<pid>
+            // attributes so a recycled PID cannot splice attributes across processes.
+            let st_after = crate::events::starttime_of(pid);
+            if st_after != Some(starttime) {
+                continue;
+            }
             let key = ProcessKey::Anchored { pid, starttime };
 
             let sticky_origins = classify_sticky_origins(exe.as_deref());
@@ -379,7 +390,9 @@ impl ProcessIdentityEngine {
             let child_key = ProcessKey::Unanchored { pid: child_pid };
             // W4-M07: Replace any stale Unanchored entry on PID reuse instead of
             // inheriting old parent/uid/comm/sticky_origins via `or_insert_with`.
-            self.records.remove(&child_key);
+            if self.records.remove(&child_key).is_some() {
+                self.tombstone_debt = self.tombstone_debt.saturating_add(1);
+            }
             self.active_by_pid.insert(child_pid, child_key);
             let mut inherited_uid = e.actor_uid;
             let mut inherited_origins: Vec<&'static str> = Vec::new();
@@ -447,7 +460,9 @@ impl ProcessIdentityEngine {
         if let Some(&existing_key) = self.active_by_pid.get(&pid) {
             if let Some(rec) = self.records.get_mut(&existing_key) {
                 rec.last_seen_ns = e.ts_ns.max(rec.last_seen_ns);
-                if !e.comm.is_empty() {
+                // R28-T3-05: Preserve canonical thread-group leader comm (RC7-267)
+                // across non-Exec events so worker prctl(PR_SET_NAME) cannot spoof lineage.
+                if !e.comm.is_empty() && (rec.comm.is_empty() || matches!(e.kind, Kind::Exec)) {
                     rec.comm = e.comm.clone();
                 }
                 if let Some(ino) = kernel_inode {
@@ -518,7 +533,27 @@ impl ProcessIdentityEngine {
         let mut inherited_sticky_origins: Vec<&'static str> = Vec::new();
 
         if let Some(&prev_key) = self.active_by_pid.get(&pid) {
-            if prev_key == new_key {
+            // R28-T3-04: Never blindly conflate two `ProcessKey::Unanchored { pid }`
+            // records under hidepid=2 or transient /proc/<pid>/stat failures. Only
+            // treat `(Unanchored, Unanchored)` as the same occupant when it is NOT
+            // an Exec transition and none of (uid, ppid, exe_inode) changed.
+            let unanchored_recycled = matches!(
+                (prev_key, new_key),
+                (ProcessKey::Unanchored { .. }, ProcessKey::Unanchored { .. })
+            ) && self.records.get(&prev_key).is_some_and(|rec| {
+                let cur_ino = kernel_inode.or_else(|| stat_proc_exe_inode(pid));
+                matches!(transition, LifecycleTransition::Exec)
+                    || rec.uid != proc.uid
+                    || (proc.ppid > 0 && rec.ppid > 0 && rec.ppid != proc.ppid)
+                    || (cur_ino.is_some() && rec.exe_inode.is_some() && cur_ino != rec.exe_inode)
+            });
+            if unanchored_recycled {
+                // Drop stale unanchored occupant so lineage and sticky_origins never leak.
+                if self.records.remove(&prev_key).is_some() {
+                    self.tombstone_debt = self.tombstone_debt.saturating_add(1);
+                }
+                self.active_by_pid.remove(&pid);
+            } else if prev_key == new_key {
                 // Same process — refresh in place.
                 if let Some(rec) = self.records.get_mut(&prev_key) {
                     rec.last_seen_ns = ts_ns.max(rec.last_seen_ns);
@@ -553,8 +588,7 @@ impl ProcessIdentityEngine {
                         }
                         rec.container = parsed;
                     }
-                    if let Some(ino) = kernel_inode.or_else(|| stat_exe_inode(proc.exe.as_deref()))
-                    {
+                    if let Some(ino) = kernel_inode.or_else(|| stat_proc_exe_inode(pid)) {
                         rec.exe_inode = Some(ino);
                     }
                     if rec.pid_ns.is_none() {
@@ -571,6 +605,7 @@ impl ProcessIdentityEngine {
                     // Unanchored seed upgrading to its measured Anchored key.
                     (ProcessKey::Unanchored { .. }, ProcessKey::Anchored { .. }) => {
                         if let Some(old) = self.records.remove(&prev_key) {
+                            self.tombstone_debt = self.tombstone_debt.saturating_add(1);
                             inherited_exec_count = old.exec_count;
                             inherited_fork_count = old.fork_count;
                             inherited_children = old.children;
@@ -594,9 +629,34 @@ impl ProcessIdentityEngine {
                             }
                         }
                     }
+                    // R22-T2-04 / R32-T2-05: Retain an active Anchored record on transient
+                    // /proc/<pid>/stat read failure only when kernel_inode and Exec comm
+                    // do not contradict the anchored occupant (preventing aliasing after missed exit).
+                    (ProcessKey::Anchored { .. }, ProcessKey::Unanchored { .. }) => {
+                        let same_occupant = self.records.get(&prev_key).is_some_and(|rec| {
+                            let inode_mismatch = matches!(
+                                (rec.exe_inode, kernel_inode),
+                                (Some(a), Some(b)) if a != b
+                            );
+                            let exec_comm_mismatch =
+                                matches!(transition, LifecycleTransition::Exec)
+                                    && !proc.comm.is_empty()
+                                    && !rec.comm.is_empty()
+                                    && rec.comm != proc.comm;
+                            !inode_mismatch && !exec_comm_mismatch
+                        });
+                        if same_occupant {
+                            if let Some(rec) = self.records.get_mut(&prev_key) {
+                                rec.last_seen_ns = ts_ns.max(rec.last_seen_ns);
+                                return rec.clone();
+                            }
+                        } else if let Some(old) = self.records.get_mut(&prev_key) {
+                            old.lifecycle = LifecycleState::Exited { exit_ts_ns: ts_ns };
+                        }
+                    }
                     // True PID reuse: mark previous anchored occupant as Exited
                     // and retain it in forensic storage so its children's lineage stays intact!
-                    (ProcessKey::Anchored { .. }, _) => {
+                    (ProcessKey::Anchored { .. }, ProcessKey::Anchored { .. }) => {
                         if let Some(old) = self.records.get_mut(&prev_key) {
                             old.lifecycle = LifecycleState::Exited { exit_ts_ns: ts_ns };
                         }
@@ -643,7 +703,7 @@ impl ProcessIdentityEngine {
         };
 
         let container = proc.cgroup.as_deref().and_then(parse_container_context);
-        let exe_inode = kernel_inode.or_else(|| stat_exe_inode(proc.exe.as_deref()));
+        let exe_inode = kernel_inode.or_else(|| stat_proc_exe_inode(pid));
         let pid_ns = inherited_pid_ns.or_else(|| read_pid_ns_inode(pid));
         let exec_count = inherited_exec_count
             .saturating_add(u32::from(matches!(transition, LifecycleTransition::Exec)));
@@ -727,7 +787,9 @@ impl ProcessIdentityEngine {
 
         for _ in 0..MAX_ANCESTRY_HOPS {
             let parent_rec = if let Some(pk) = cur_key {
-                self.records.get(&pk).or_else(|| self.get_active(pk.pid()))
+                // R9-M-10..13: When an anchored parent key has been evicted, stop
+                // immediately instead of walking into an unrelated reused PID.
+                self.records.get(&pk)
             } else if cur_ppid > 1 {
                 self.get_active(cur_ppid)
             } else {
@@ -735,7 +797,7 @@ impl ProcessIdentityEngine {
             };
 
             let Some(p) = parent_rec else {
-                if cur_ppid > 1 && visited.insert(cur_ppid) {
+                if cur_key.is_none() && cur_ppid > 1 && visited.insert(cur_ppid) {
                     ancestor_pids.push(cur_ppid);
                 }
                 break;
@@ -809,17 +871,54 @@ impl ProcessIdentityEngine {
     }
 
     fn ensure_capacity(&mut self, now_ns: u64) {
-        if self.records.len() < MAX_TRACKED_PROCESSES {
+        if self.records.len() >= MAX_TRACKED_PROCESSES {
+            self.evict_records(now_ns);
+        }
+        self.compact_records_if_needed();
+    }
+
+    /// Rebuild the `records` hash table when tombstone churn has consumed too
+    /// much of its usable capacity.
+    ///
+    /// `HashMap::retain` and targeted `remove` calls leave hashbrown tombstones.
+    /// Under a steady insert/evict workload the live record count stays at or
+    /// below `MAX_TRACKED_PROCESSES`, yet tombstones shrink `capacity()` until a
+    /// later insert doubles the bucket array. For the 496-byte
+    /// `(ProcessKey, CanonicalProcessIdentity)` entry that resize allocates
+    /// 32,768 buckets (15,872 KiB) and shows up as an unbounded RSS step.
+    /// Rebuilding the map from the live entries resets tombstones and keeps the
+    /// table bounded at the capacity needed for the existing record count.
+    fn compact_records_if_needed(&mut self) {
+        let threshold = (self.records.capacity() / 2).clamp(64, MAX_TRACKED_PROCESSES);
+        if self.tombstone_debt < threshold {
             return;
         }
+        let target = self
+            .records
+            .len()
+            .saturating_add(self.records.len() / 2)
+            .clamp(16, MAX_TRACKED_PROCESSES);
+        let mut compacted = HashMap::with_capacity(target);
+        for (key, record) in self.records.drain() {
+            compacted.insert(key, record);
+        }
+        self.records = compacted;
+        self.tombstone_debt = 0;
+    }
+
+    fn evict_records(&mut self, now_ns: u64) {
         // First evict exited processes past the 5-minute forensic retention window.
         if now_ns > 0 {
+            let before = self.records.len();
             self.records.retain(|_, r| match r.lifecycle {
                 LifecycleState::Active => true,
                 LifecycleState::Exited { exit_ts_ns } => {
                     now_ns.saturating_sub(exit_ts_ns) <= EXITED_RETENTION_NS
                 }
             });
+            self.tombstone_debt = self
+                .tombstone_debt
+                .saturating_add(before.saturating_sub(self.records.len()));
         }
         // M-10 + amortized batch eviction: if still at capacity, evict the oldest
         // ~12.5% (EXITED first, Active only if no exited records exist) in one pass
@@ -860,7 +959,9 @@ impl ProcessIdentityEngine {
                 candidates.into_iter().map(|(_, _, k)| k).collect()
             };
             for victim in victims {
-                self.records.remove(&victim);
+                if self.records.remove(&victim).is_some() {
+                    self.tombstone_debt = self.tombstone_debt.saturating_add(1);
+                }
                 if self.active_by_pid.get(&victim.pid()) == Some(&victim) {
                     self.active_by_pid.remove(&victim.pid());
                 }
@@ -869,12 +970,11 @@ impl ProcessIdentityEngine {
     }
 }
 
-fn stat_exe_inode(exe: Option<&str>) -> Option<ExeInode> {
-    let path = exe?;
-    if path.is_empty() || path.ends_with("(deleted)") {
+fn stat_proc_exe_inode(pid: u32) -> Option<ExeInode> {
+    if pid <= 1 {
         return None;
     }
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = std::fs::metadata(format!("/proc/{pid}/exe")).ok()?;
     Some(ExeInode {
         dev: meta.dev(),
         ino: meta.ino(),
@@ -995,5 +1095,100 @@ mod tests {
         assert_ne!(old_id.key, new_id.key);
         assert_eq!(eng.starttime_of_pid(5000), Some(9999));
         assert_eq!(eng.get_active(5000).unwrap().comm, "nginx");
+    }
+
+    #[test]
+    fn wave5_ancestry_stops_on_missing_anchored_parent() {
+        let mut eng = ProcessIdentityEngine::new();
+        let old_parent = mk_proc(3000, 1, "sshd", 100, None);
+        let old_parent_rec =
+            eng.upsert_process(&old_parent, LifecycleTransition::Exec, None, 1_000);
+        let child = mk_proc(3001, 3000, "bash", 200, None);
+        let _child_rec = eng.upsert_process(&child, LifecycleTransition::Fork, None, 2_000);
+
+        // Evict the anchored parent record and reuse PID 3000 for an unrelated process.
+        eng.records.remove(&old_parent_rec.key);
+        eng.active_by_pid.remove(&3000);
+        let impostor = mk_proc(3000, 1, "cron", 9999, None);
+        eng.upsert_process(&impostor, LifecycleTransition::Exec, None, 5_000);
+
+        let (hops, pids) = eng.ancestry(&child);
+        assert!(
+            hops.is_empty(),
+            "ancestry must stop on evicted anchored parent instead of crossing into reused PID: {hops:?}"
+        );
+        assert!(
+            pids.is_empty(),
+            "must not emit unanchored reused PID: {pids:?}"
+        );
+    }
+
+    fn mk_record(key: ProcessKey, now_ns: u64) -> CanonicalProcessIdentity {
+        CanonicalProcessIdentity {
+            key,
+            ppid: 1,
+            parent: None,
+            uid: 0,
+            pid_ns: None,
+            comm: "worker".to_string(),
+            exe: None,
+            exe_inode: None,
+            cmdline: None,
+            cgroup: None,
+            container: None,
+            first_seen_ns: now_ns,
+            last_seen_ns: now_ns,
+            exec_count: 0,
+            fork_count: 0,
+            children: Vec::new(),
+            lifecycle: LifecycleState::Exited { exit_ts_ns: now_ns },
+            sticky_origins: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn records_table_stays_bounded_under_eviction_churn() {
+        let mut eng = ProcessIdentityEngine::new();
+        let mut now_ns = 1_000_000_000u64;
+        let mut next_pid = 1u32;
+        for _ in 0..MAX_TRACKED_PROCESSES {
+            let key = ProcessKey::Anchored {
+                pid: next_pid,
+                starttime: next_pid as u64,
+            };
+            next_pid += 1;
+            eng.records.insert(key, mk_record(key, now_ns));
+        }
+        let steady_capacity = eng.records.capacity();
+        assert!(
+            steady_capacity >= MAX_TRACKED_PROCESSES,
+            "table must hold the cap: {steady_capacity}"
+        );
+        // ~120 eviction sweeps: enough to trigger several tombstone compactions
+        // and, without the fix, at least one 16,384 -> 32,768 bucket resize.
+        for _ in 0..120 {
+            for _ in 0..(MAX_TRACKED_PROCESSES / 8 + 32) {
+                now_ns += 1_000_000;
+                eng.ensure_capacity(now_ns);
+                let key = ProcessKey::Anchored {
+                    pid: next_pid,
+                    starttime: next_pid as u64,
+                };
+                next_pid += 1;
+                eng.records.insert(key, mk_record(key, now_ns));
+                assert!(
+                    eng.records.len() <= MAX_TRACKED_PROCESSES,
+                    "live records exceeded cap: {}",
+                    eng.records.len()
+                );
+                assert!(
+                    eng.records.capacity() <= steady_capacity,
+                    "records table grew past steady capacity: {} > {} (len={})",
+                    eng.records.capacity(),
+                    steady_capacity,
+                    eng.records.len()
+                );
+            }
+        }
     }
 }

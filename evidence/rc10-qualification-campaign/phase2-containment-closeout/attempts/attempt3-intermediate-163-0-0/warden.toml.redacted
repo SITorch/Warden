@@ -1,0 +1,49 @@
+schema_version = 1
+mode = "observe"
+
+[runtime]
+ring_size_kib = 4096
+enrich_cache_ms = 100
+
+[protect]
+protect_self = true
+
+[egress]
+enabled = true
+arm = false
+cgroup_path = "/sys/fs/cgroup/warden_contain_945"
+
+[[egress.deny]]
+address = "203.0.113.9"
+port = 9
+protocol = "tcp"
+
+[xdp]
+enabled = true
+mode = "shadow"
+interfaces = ["wcv0945"]
+attach_mode = "native"
+allow_generic_fallback = true
+
+[bridge]
+url = "https://127.0.0.1:56127/api/v1/ingest/findings"
+api_key = "<redacted>"
+signing_secret = "<redacted>"
+host = "contain-live-01"
+spool_path = "/root/warden-containment-tkod4pux/state/bridge_spool.jsonl"
+tls_ca_file = "/root/warden-containment-tkod4pux/ca.crt"
+tls_cert_file = "/root/warden-containment-tkod4pux/agent.crt"
+tls_key_file = "/root/warden-containment-tkod4pux/agent.key"
+tls_sni = "localhost"
+
+[cloud_control]
+enabled = true
+poll_interval_secs = 60
+node_id = "6675610f-e188-4aa4-bc23-42d20585ff83"
+tenant_id = "default"
+replay_state_path = "/root/warden-containment-tkod4pux/state/replay_ledger.txt"
+apply_signed_bundles = false
+apply_signed_shuns = false
+allow_remote_commands = true
+stream_enabled = true
+posture_enabled = false

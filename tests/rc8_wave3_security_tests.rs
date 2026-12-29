@@ -24,12 +24,6 @@ use warden::stage3_hardening::{FleetIdentityState, RevocationEnvelope};
 use warden::wire_tap::{parse_quic_initial, TcpDnsStreamAssembler};
 use warden::xdp::{XdpAllowState, WARDEN_XDP_ALLOW_CONTAINMENT_LIFELINE, WARDEN_XDP_ALLOW_NORMAL};
 
-/// Both W8-HI-03 tests clear the process-global authorized_exe pin map. Without
-/// serialisation the other test can clear the pin between one test's initial
-/// `resolve` and its post-mutation drift check, making the drift check look
-/// like a first observation. Keep the tests exclusive within this binary.
-static AUTHORIZED_EXE_PIN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 fn make_event(
     kind: Kind,
     pid: u32,
@@ -217,9 +211,6 @@ fn new_1_corrupt_containment_state_fails_closed_into_emergency_containment() {
 
 #[test]
 fn w8_hi_03_and_10_guard_auto_guards_exe_detects_pin_drift_and_enrolls_canary() {
-    let _pin_test_guard = AUTHORIZED_EXE_PIN_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     reset_authorized_exe_pins_for_reload();
     let dir = std::env::temp_dir().join(format!("warden_w8_guard_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -437,6 +428,7 @@ fn rc7_077_standalone_revocation_never_bricks_tofu_initial_node() {
     };
     let rev = RevocationEnvelope {
         issued_at_unix: 1_700_000_000i64,
+        tenant_id: Some("tenant-1".to_string()),
         revoke_key_id: Some("initial".to_string()),
         revoke_node_id: None,
         reason: "unrelated".to_string(),
@@ -451,9 +443,6 @@ fn rc7_077_standalone_revocation_never_bricks_tofu_initial_node() {
 
 #[test]
 fn w8_hi_03_auto_guard_merges_fail_closed_for_exe_and_ancestor_dir() {
-    let _pin_test_guard = AUTHORIZED_EXE_PIN_TEST_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     reset_authorized_exe_pins_for_reload();
     let dir = std::env::temp_dir().join(format!("warden_w8_guard_merge_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

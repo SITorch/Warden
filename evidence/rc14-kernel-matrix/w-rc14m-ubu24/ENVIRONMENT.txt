@@ -1,0 +1,35 @@
+Linux w-rc14m-ubu24 6.8.0-163-generic #163-Ubuntu SMP PREEMPT_DYNAMIC Mon Dec  7 15:11:42 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+---
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+NAME="Ubuntu"
+VERSION_ID="24.04"
+VERSION="24.04.5 LTS (Noble Numbat)"
+VERSION_CODENAME=noble
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=noble
+LOGO=ubuntu-logo
+---
+BOOT_IMAGE=/boot/vmlinuz-6.8.0-163-generic root=UUID=56ffe9f9-81e9-4804-b6d4-b056d0c25d42 ro quiet splash lsm=lockdown,capability,landlock,yama,apparmor,bpf console=tty1 console=ttyS0 vt.handoff=7
+
+---
+lockdown,capability,landlock,yama,apparmor,bpf
+---
+ldd (Ubuntu GLIBC 2.39-0ubuntu8.14) 2.39
+gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+Python 3.12.3
+2
+               total        used        free      shared  buff/cache   available
+Mem:            1331         233        1133          21          92        1098
+Swap:              0           0           0
+--- image ---
+image_fingerprint=b0a977cdaf12
+image=Ubuntu noble amd64 (20261227_07:42)
+vm=w-rc14m-ubu24
+limits=2 vCPU, 1536 MiB RAM
+profile=rc11-qual
+note=lsm=bpf enabled by adding lsm=lockdown,capability,landlock,yama,apparmor,bpf to GRUB_CMDLINE_LINUX_DEFAULT, regenerating grub.cfg and rebooting (CONFIG_BPF_LSM=y, CONFIG_LSM did not include bpf by default); gcc, libc6-dev, util-linux and iproute2 installed in disposable guest

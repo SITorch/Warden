@@ -863,6 +863,132 @@ impl XdpAllowState {
     }
 }
 
+/// R30-T1-02: Exact-match hash key mirroring `struct warden_xdp_lpm_v4_key`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct XdpShunV4HashKey {
+    pub prefix_len: u32,
+    pub addr: [u8; 4],
+}
+
+// SAFETY: Plain #[repr(C)] POD with no padding (4 + 4 = 8 bytes).
+unsafe impl aya::Pod for XdpShunV4HashKey {}
+
+/// R30-T1-02: Exact-match hash key mirroring `struct warden_xdp_lpm_v6_key`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct XdpShunV6HashKey {
+    pub prefix_len: u32,
+    pub addr: [u8; 16],
+}
+
+// SAFETY: Plain #[repr(C)] POD with no padding (4 + 16 = 20 bytes).
+unsafe impl aya::Pod for XdpShunV6HashKey {}
+
+/// R30-T1-02: Synchronized wrapper pairing `xdp_shun_v4` LPM trie with exact-match
+/// `xdp_shun_cov_v4` hash map so covering-prefix fallback walks never miss.
+pub struct MirroredXdpShunV4 {
+    pub trie: LpmTrie<MapData, [u8; 4], XdpShunVal>,
+    pub cov: aya::maps::HashMap<MapData, XdpShunV4HashKey, XdpShunVal>,
+}
+
+impl MirroredXdpShunV4 {
+    pub fn insert(
+        &mut self,
+        key: &LpmKey<[u8; 4]>,
+        value: XdpShunVal,
+        flags: u64,
+    ) -> std::result::Result<(), aya::maps::MapError> {
+        let hk = XdpShunV4HashKey {
+            prefix_len: key.prefix_len(),
+            addr: key.data(),
+        };
+        let prev = self.cov.get(&hk, 0).ok();
+        self.cov.insert(hk, value, flags)?;
+        if let Err(e) = self.trie.insert(key, value, flags) {
+            match prev {
+                Some(old) => {
+                    let _ = self.cov.insert(hk, old, 0);
+                }
+                None => {
+                    let _ = self.cov.remove(&hk);
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn remove(
+        &mut self,
+        key: &LpmKey<[u8; 4]>,
+    ) -> std::result::Result<(), aya::maps::MapError> {
+        let hk = XdpShunV4HashKey {
+            prefix_len: key.prefix_len(),
+            addr: key.data(),
+        };
+        let trie_res = self.trie.remove(key);
+        let cov_res = match self.cov.remove(&hk) {
+            Ok(()) | Err(aya::maps::MapError::KeyNotFound) => Ok(()),
+            Err(e) => Err(e),
+        };
+        trie_res?;
+        cov_res
+    }
+}
+
+/// R30-T1-02: Synchronized wrapper pairing `xdp_shun_v6` LPM trie with exact-match
+/// `xdp_shun_cov_v6` hash map.
+pub struct MirroredXdpShunV6 {
+    pub trie: LpmTrie<MapData, [u8; 16], XdpShunVal>,
+    pub cov: aya::maps::HashMap<MapData, XdpShunV6HashKey, XdpShunVal>,
+}
+
+impl MirroredXdpShunV6 {
+    pub fn insert(
+        &mut self,
+        key: &LpmKey<[u8; 16]>,
+        value: XdpShunVal,
+        flags: u64,
+    ) -> std::result::Result<(), aya::maps::MapError> {
+        let hk = XdpShunV6HashKey {
+            prefix_len: key.prefix_len(),
+            addr: key.data(),
+        };
+        let prev = self.cov.get(&hk, 0).ok();
+        self.cov.insert(hk, value, flags)?;
+        if let Err(e) = self.trie.insert(key, value, flags) {
+            match prev {
+                Some(old) => {
+                    let _ = self.cov.insert(hk, old, 0);
+                }
+                None => {
+                    let _ = self.cov.remove(&hk);
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn remove(
+        &mut self,
+        key: &LpmKey<[u8; 16]>,
+    ) -> std::result::Result<(), aya::maps::MapError> {
+        let hk = XdpShunV6HashKey {
+            prefix_len: key.prefix_len(),
+            addr: key.data(),
+        };
+        let trie_res = self.trie.remove(key);
+        let cov_res = match self.cov.remove(&hk) {
+            Ok(()) | Err(aya::maps::MapError::KeyNotFound) => Ok(()),
+            Err(e) => Err(e),
+        };
+        trie_res?;
+        cov_res
+    }
+}
+
 /// Transactional userspace mirror of `xdp_shun_v4` / `xdp_shun_v6`, keeping
 /// static configured CIDRs and dynamic quarantine/auto shuns separated by `reason`.
 #[derive(Debug, Default)]
@@ -917,8 +1043,8 @@ impl XdpShunState {
     /// without disturbing active dynamic quarantine/auto entries.
     pub fn sync_static_cidrs(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
         configured_cidrs: &[String],
     ) -> Result<()> {
         let mut desired_v4 = HashSet::new();
@@ -965,18 +1091,115 @@ impl XdpShunState {
             .iter()
             .filter(|k| !self.v6.contains_key(*k))
             .count();
-        if self.v4.len().saturating_sub(rm_v4.len()) + new_v4 > WARDEN_XDP_SHUN_MAX
-            || self.v6.len().saturating_sub(rm_v6.len()) + new_v6 > WARDEN_XDP_SHUN_MAX
-        {
+        // R32-T2-02: If dynamic timed shuns saturate the map, evict soonest-expiring
+        // non-config/non-containment timed entries (expired entries naturally sort first)
+        // before failing static CIDR sync.
+        let excess_v4 = (self.v4.len().saturating_sub(rm_v4.len()) + new_v4)
+            .saturating_sub(WARDEN_XDP_SHUN_MAX);
+        let excess_v6 = (self.v6.len().saturating_sub(rm_v6.len()) + new_v6)
+            .saturating_sub(WARDEN_XDP_SHUN_MAX);
+        if excess_v4 > 0 {
+            let evictable_v4 = self
+                .v4
+                .values()
+                .filter(|v| Self::is_evictable_timed(v))
+                .count();
+            if evictable_v4 < excess_v4 {
+                bail!("XDP shun list exceeds kernel WARDEN_XDP_SHUN_MAX ({WARDEN_XDP_SHUN_MAX})");
+            }
+        }
+        if excess_v6 > 0 {
+            let evictable_v6 = self
+                .v6
+                .values()
+                .filter(|v| Self::is_evictable_timed(v))
+                .count();
+            if evictable_v6 < excess_v6 {
+                bail!("XDP shun list exceeds kernel WARDEN_XDP_SHUN_MAX ({WARDEN_XDP_SHUN_MAX})");
+            }
+        }
+        if excess_v4 > 0 && self.evict_timed_v4(v4_map, excess_v4) < excess_v4 {
+            bail!("XDP shun list exceeds kernel WARDEN_XDP_SHUN_MAX ({WARDEN_XDP_SHUN_MAX})");
+        }
+        if excess_v6 > 0 && self.evict_timed_v6(v6_map, excess_v6) < excess_v6 {
             bail!("XDP shun list exceeds kernel WARDEN_XDP_SHUN_MAX ({WARDEN_XDP_SHUN_MAX})");
         }
 
+        // R19-T1-04 & R19-T1-05: Delete obsolete static entries BEFORE inserting
+        // new ones so rotating CIDRs near WARDEN_XDP_SHUN_MAX never trips E2BIG,
+        // and retain userspace mirrors if a kernel remove fails (non-ENOENT).
+        let mut removed_v4: Vec<(XdpAllowV4Key, XdpShunVal)> = Vec::new();
+        let mut removed_v6: Vec<(XdpAllowV6Key, XdpShunVal)> = Vec::new();
+        for k in &rm_v4 {
+            match v4_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                    if let Some(prev) = self.v4.remove(k) {
+                        removed_v4.push((*k, prev));
+                    }
+                }
+                Err(e) => {
+                    log::warn!(
+                        "xdp_shun_v4: keeping userspace mirror for {:?} after remove error: {e}",
+                        k
+                    );
+                }
+            }
+        }
+        for k in &rm_v6 {
+            match v6_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                    if let Some(prev) = self.v6.remove(k) {
+                        removed_v6.push((*k, prev));
+                    }
+                }
+                Err(e) => {
+                    log::warn!(
+                        "xdp_shun_v6: keeping userspace mirror for {:?} after remove error: {e}",
+                        k
+                    );
+                }
+            }
+        }
+
         // W8-L05: Snapshot overwritten pre-existing entries (e.g. dynamic shuns)
-        // so partial-failure rollback restores them cleanly.
+        // so partial-failure rollback restores them and any removed static entries.
         let mut added_v4: Vec<XdpAllowV4Key> = Vec::new();
         let mut added_v6: Vec<XdpAllowV6Key> = Vec::new();
         let mut overwritten_v4: Vec<(XdpAllowV4Key, XdpShunVal)> = Vec::new();
         let mut overwritten_v6: Vec<(XdpAllowV6Key, XdpShunVal)> = Vec::new();
+        let rollback = |v4_map: &mut MirroredXdpShunV4,
+                        v6_map: &mut MirroredXdpShunV6,
+                        state_v4: &mut HashMap<XdpAllowV4Key, XdpShunVal>,
+                        state_v6: &mut HashMap<XdpAllowV6Key, XdpShunVal>,
+                        added_v4: &[XdpAllowV4Key],
+                        added_v6: &[XdpAllowV6Key],
+                        overwritten_v4: &[(XdpAllowV4Key, XdpShunVal)],
+                        overwritten_v6: &[(XdpAllowV6Key, XdpShunVal)],
+                        removed_v4: &[(XdpAllowV4Key, XdpShunVal)],
+                        removed_v6: &[(XdpAllowV6Key, XdpShunVal)]| {
+            for ak in added_v4 {
+                let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
+            }
+            for (ok, ov) in overwritten_v4 {
+                let _ = v4_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
+            }
+            for ak in added_v6 {
+                let _ = v6_map.remove(&LpmKey::new(ak.1, ak.0));
+            }
+            for (ok, ov) in overwritten_v6 {
+                let _ = v6_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
+            }
+            for (rk, rv) in removed_v4 {
+                if v4_map.insert(&LpmKey::new(rk.1, rk.0), *rv, 0).is_ok() {
+                    state_v4.insert(*rk, *rv);
+                }
+            }
+            for (rk, rv) in removed_v6 {
+                if v6_map.insert(&LpmKey::new(rk.1, rk.0), *rv, 0).is_ok() {
+                    state_v6.insert(*rk, *rv);
+                }
+            }
+        };
         for k in &desired_v4 {
             let static_val = static_val_for(k.1);
             if self.v4.get(k).is_some_and(|v| *v == static_val) {
@@ -984,23 +1207,35 @@ impl XdpShunState {
             }
             if let Some(prev) = self.v4.get(k).copied() {
                 if let Err(e) = v4_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
-                    for ak in &added_v4 {
-                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
-                    }
-                    for (ok, ov) in &overwritten_v4 {
-                        let _ = v4_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
-                    }
+                    rollback(
+                        v4_map,
+                        v6_map,
+                        &mut self.v4,
+                        &mut self.v6,
+                        &added_v4,
+                        &added_v6,
+                        &overwritten_v4,
+                        &overwritten_v6,
+                        &removed_v4,
+                        &removed_v6,
+                    );
                     return Err(e).context("updating static xdp_shun_v4");
                 }
                 overwritten_v4.push((*k, prev));
             } else {
                 if let Err(e) = v4_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
-                    for ak in &added_v4 {
-                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
-                    }
-                    for (ok, ov) in &overwritten_v4 {
-                        let _ = v4_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
-                    }
+                    rollback(
+                        v4_map,
+                        v6_map,
+                        &mut self.v4,
+                        &mut self.v6,
+                        &added_v4,
+                        &added_v6,
+                        &overwritten_v4,
+                        &overwritten_v6,
+                        &removed_v4,
+                        &removed_v6,
+                    );
                     return Err(e).context("inserting static xdp_shun_v4");
                 }
                 added_v4.push(*k);
@@ -1013,48 +1248,39 @@ impl XdpShunState {
             }
             if let Some(prev) = self.v6.get(k).copied() {
                 if let Err(e) = v6_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
-                    for ak in &added_v4 {
-                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
-                    }
-                    for (ok, ov) in &overwritten_v4 {
-                        let _ = v4_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
-                    }
-                    for ak in &added_v6 {
-                        let _ = v6_map.remove(&LpmKey::new(ak.1, ak.0));
-                    }
-                    for (ok, ov) in &overwritten_v6 {
-                        let _ = v6_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
-                    }
+                    rollback(
+                        v4_map,
+                        v6_map,
+                        &mut self.v4,
+                        &mut self.v6,
+                        &added_v4,
+                        &added_v6,
+                        &overwritten_v4,
+                        &overwritten_v6,
+                        &removed_v4,
+                        &removed_v6,
+                    );
                     return Err(e).context("updating static xdp_shun_v6");
                 }
                 overwritten_v6.push((*k, prev));
             } else {
                 if let Err(e) = v6_map.insert(&LpmKey::new(k.1, k.0), static_val, 0) {
-                    for ak in &added_v4 {
-                        let _ = v4_map.remove(&LpmKey::new(ak.1, ak.0));
-                    }
-                    for (ok, ov) in &overwritten_v4 {
-                        let _ = v4_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
-                    }
-                    for ak in &added_v6 {
-                        let _ = v6_map.remove(&LpmKey::new(ak.1, ak.0));
-                    }
-                    for (ok, ov) in &overwritten_v6 {
-                        let _ = v6_map.insert(&LpmKey::new(ok.1, ok.0), *ov, 0);
-                    }
+                    rollback(
+                        v4_map,
+                        v6_map,
+                        &mut self.v4,
+                        &mut self.v6,
+                        &added_v4,
+                        &added_v6,
+                        &overwritten_v4,
+                        &overwritten_v6,
+                        &removed_v4,
+                        &removed_v6,
+                    );
                     return Err(e).context("inserting static xdp_shun_v6");
                 }
                 added_v6.push(*k);
             }
-        }
-
-        for k in rm_v4 {
-            let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
-            self.v4.remove(&k);
-        }
-        for k in rm_v6 {
-            let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
-            self.v6.remove(&k);
         }
         for k in &desired_v4 {
             self.v4.insert(*k, static_val_for(k.1));
@@ -1099,8 +1325,8 @@ impl XdpShunState {
 
     pub fn upsert_ip(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
         ip: IpAddr,
         expires_ns: u64,
         reason: u32,
@@ -1205,8 +1431,8 @@ impl XdpShunState {
 
     pub fn upsert_cidr(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
         cidr: CidrNet,
         expires_ns: u64,
         reason: u32,
@@ -1278,8 +1504,14 @@ impl XdpShunState {
                     .map(|(&ck, _)| ck)
                     .collect();
                 for (cnet, cpref) in subsumed_v4 {
-                    let _ = v4_map.remove(&LpmKey::new(cpref, cnet));
-                    self.v4.remove(&(cnet, cpref));
+                    match v4_map.remove(&LpmKey::new(cpref, cnet)) {
+                        Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                            self.v4.remove(&(cnet, cpref));
+                        }
+                        Err(e) => {
+                            log::warn!("xdp_shun_v4: keeping subsumed mirror {:?}/{cpref} after remove error: {e}", cnet);
+                        }
+                    }
                 }
             }
             CidrNet::V6(net, pref) => {
@@ -1339,8 +1571,14 @@ impl XdpShunState {
                     .map(|(&ck, _)| ck)
                     .collect();
                 for (cnet, cpref) in subsumed_v6 {
-                    let _ = v6_map.remove(&LpmKey::new(cpref, cnet));
-                    self.v6.remove(&(cnet, cpref));
+                    match v6_map.remove(&LpmKey::new(cpref, cnet)) {
+                        Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                            self.v6.remove(&(cnet, cpref));
+                        }
+                        Err(e) => {
+                            log::warn!("xdp_shun_v6: keeping subsumed mirror {:?}/{cpref} after remove error: {e}", cnet);
+                        }
+                    }
                 }
             }
         }
@@ -1351,8 +1589,8 @@ impl XdpShunState {
     /// `[xdp].shun_cidrs` entries (`expires_ns == 0` or `SHUN_REASON_CONFIG`).
     pub fn remove_ip(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
         ip: IpAddr,
     ) {
         let ip = canonicalize_ip(ip);
@@ -1364,8 +1602,16 @@ impl XdpShunState {
                     .get(&k)
                     .is_some_and(|v| v.expires_ns != 0 && v.reason != SHUN_REASON_CONFIG);
                 if removable {
-                    self.v4.remove(&k);
-                    let _ = v4_map.remove(&LpmKey::new(32, v4.octets()));
+                    match v4_map.remove(&LpmKey::new(32, v4.octets())) {
+                        Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                            self.v4.remove(&k);
+                        }
+                        Err(e) => {
+                            log::warn!(
+                                "xdp_shun_v4: remove_ip({v4}) failed, retaining mirror: {e}"
+                            );
+                        }
+                    }
                 }
             }
             IpAddr::V6(v6) => {
@@ -1375,17 +1621,88 @@ impl XdpShunState {
                     .get(&k)
                     .is_some_and(|v| v.expires_ns != 0 && v.reason != SHUN_REASON_CONFIG);
                 if removable {
-                    self.v6.remove(&k);
-                    let _ = v6_map.remove(&LpmKey::new(128, v6.octets()));
+                    match v6_map.remove(&LpmKey::new(128, v6.octets())) {
+                        Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                            self.v6.remove(&k);
+                        }
+                        Err(e) => {
+                            log::warn!(
+                                "xdp_shun_v6: remove_ip({v6}) failed, retaining mirror: {e}"
+                            );
+                        }
+                    }
                 }
             }
         }
     }
 
+    #[inline]
+    fn is_evictable_timed(v: &XdpShunVal) -> bool {
+        v.expires_ns != 0 && v.reason != SHUN_REASON_CONFIG && v.reason != SHUN_REASON_CONTAINMENT
+    }
+
+    fn evict_timed_v4(&mut self, v4_map: &mut MirroredXdpShunV4, needed: usize) -> usize {
+        if needed == 0 {
+            return 0;
+        }
+        let mut candidates: Vec<(u64, XdpAllowV4Key)> = self
+            .v4
+            .iter()
+            .filter(|(_, v)| Self::is_evictable_timed(v))
+            .map(|(k, v)| (v.expires_ns, *k))
+            .collect();
+        candidates.sort_unstable_by_key(|(exp, _)| *exp);
+        let mut evicted = 0usize;
+        for (_, k) in candidates {
+            if evicted >= needed {
+                break;
+            }
+            match v4_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                    self.v4.remove(&k);
+                    evicted += 1;
+                }
+                Err(e) => {
+                    log::warn!("xdp_shun_v4: timed eviction failed for {:?}: {e}", k);
+                }
+            }
+        }
+        evicted
+    }
+
+    fn evict_timed_v6(&mut self, v6_map: &mut MirroredXdpShunV6, needed: usize) -> usize {
+        if needed == 0 {
+            return 0;
+        }
+        let mut candidates: Vec<(u64, XdpAllowV6Key)> = self
+            .v6
+            .iter()
+            .filter(|(_, v)| Self::is_evictable_timed(v))
+            .map(|(k, v)| (v.expires_ns, *k))
+            .collect();
+        candidates.sort_unstable_by_key(|(exp, _)| *exp);
+        let mut evicted = 0usize;
+        for (_, k) in candidates {
+            if evicted >= needed {
+                break;
+            }
+            match v6_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                    self.v6.remove(&k);
+                    evicted += 1;
+                }
+                Err(e) => {
+                    log::warn!("xdp_shun_v6: timed eviction failed for {:?}: {e}", k);
+                }
+            }
+        }
+        evicted
+    }
+
     pub fn purge_expired(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
         now_ns: u64,
     ) -> usize {
         let mut purged = 0usize;
@@ -1396,9 +1713,18 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
         for k in exp4 {
-            let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
-            self.v4.remove(&k);
-            purged += 1;
+            match v4_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                    self.v4.remove(&k);
+                    purged += 1;
+                }
+                Err(e) => {
+                    log::warn!(
+                        "xdp_shun_v4: retaining expired mirror {:?} after remove error: {e}",
+                        k
+                    );
+                }
+            }
         }
         let exp6: Vec<_> = self
             .v6
@@ -1407,17 +1733,26 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
         for k in exp6 {
-            let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
-            self.v6.remove(&k);
-            purged += 1;
+            match v6_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                    self.v6.remove(&k);
+                    purged += 1;
+                }
+                Err(e) => {
+                    log::warn!(
+                        "xdp_shun_v6: retaining expired mirror {:?} after remove error: {e}",
+                        k
+                    );
+                }
+            }
         }
         purged
     }
 
     pub fn clear_dynamic(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
     ) -> usize {
         self.clear_matching(v4_map, v6_map, |v| v.reason != SHUN_REASON_CONFIG)
     }
@@ -1427,16 +1762,16 @@ impl XdpShunState {
     /// intact when response posture moves from `Armed` to `Shadow`.
     pub fn clear_quarantine_only(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
     ) -> usize {
         self.clear_matching(v4_map, v6_map, |v| v.reason == SHUN_REASON_QUARANTINE)
     }
 
     fn clear_matching<F>(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
         pred: F,
     ) -> usize
     where
@@ -1450,9 +1785,18 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
         for k in dyn4 {
-            let _ = v4_map.remove(&LpmKey::new(k.1, k.0));
-            self.v4.remove(&k);
-            cleared += 1;
+            match v4_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                    self.v4.remove(&k);
+                    cleared += 1;
+                }
+                Err(e) => {
+                    log::warn!(
+                        "xdp_shun_v4: clear_matching failed for {:?}, retaining mirror: {e}",
+                        k
+                    );
+                }
+            }
         }
         let dyn6: Vec<_> = self
             .v6
@@ -1461,9 +1805,18 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
         for k in dyn6 {
-            let _ = v6_map.remove(&LpmKey::new(k.1, k.0));
-            self.v6.remove(&k);
-            cleared += 1;
+            match v6_map.remove(&LpmKey::new(k.1, k.0)) {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
+                    self.v6.remove(&k);
+                    cleared += 1;
+                }
+                Err(e) => {
+                    log::warn!(
+                        "xdp_shun_v6: clear_matching failed for {:?}, retaining mirror: {e}",
+                        k
+                    );
+                }
+            }
         }
         cleared
     }
@@ -1473,8 +1826,8 @@ impl XdpShunState {
     /// `warden_xdp_shield`, so WardenCloud & configured lifeline CIDRs still pass.
     pub fn engage_containment(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
         expires_ns: u64,
     ) -> Result<()> {
         let val = XdpShunVal {
@@ -1484,17 +1837,34 @@ impl XdpShunState {
         };
         let k4 = ([0u8; 4], 0u32);
         let k6 = ([0u8; 16], 0u32);
+        // R32-T2-02: Evict soonest-expiring dynamic timed shuns so containment
+        // can still be engaged under timed-shun map saturation.
         if !self.v4.contains_key(&k4) && self.v4.len() >= WARDEN_XDP_SHUN_MAX {
-            bail!("xdp_shun_v4 full ({WARDEN_XDP_SHUN_MAX})");
+            let needed = self.v4.len() - WARDEN_XDP_SHUN_MAX + 1;
+            if self.evict_timed_v4(v4_map, needed) < needed {
+                bail!("xdp_shun_v4 full ({WARDEN_XDP_SHUN_MAX})");
+            }
         }
         if !self.v6.contains_key(&k6) && self.v6.len() >= WARDEN_XDP_SHUN_MAX {
-            bail!("xdp_shun_v6 full ({WARDEN_XDP_SHUN_MAX})");
+            let needed = self.v6.len() - WARDEN_XDP_SHUN_MAX + 1;
+            if self.evict_timed_v6(v6_map, needed) < needed {
+                bail!("xdp_shun_v6 full ({WARDEN_XDP_SHUN_MAX})");
+            }
         }
+        // R41-T1-03: Preserve any pre-existing 0.0.0.0/0 shun on v6 insert failure.
+        let prev_v4 = self.v4.get(&k4).copied();
         v4_map
             .insert(&LpmKey::new(0, [0u8; 4]), val, 0)
             .context("inserting host containment 0.0.0.0/0 into xdp_shun_v4")?;
         if let Err(e) = v6_map.insert(&LpmKey::new(0, [0u8; 16]), val, 0) {
-            let _ = v4_map.remove(&LpmKey::new(0, [0u8; 4]));
+            match prev_v4 {
+                Some(old_val) => {
+                    let _ = v4_map.insert(&LpmKey::new(0, [0u8; 4]), old_val, 0);
+                }
+                None => {
+                    let _ = v4_map.remove(&LpmKey::new(0, [0u8; 4]));
+                }
+            }
             return Err(e).context("inserting host containment ::/0 into xdp_shun_v6");
         }
         self.v4.insert(k4, val);
@@ -1505,8 +1875,8 @@ impl XdpShunState {
     /// Remove host-containment catch-all entries without touching normal or static shuns.
     pub fn clear_containment(
         &mut self,
-        v4_map: &mut LpmTrie<MapData, [u8; 4], XdpShunVal>,
-        v6_map: &mut LpmTrie<MapData, [u8; 16], XdpShunVal>,
+        v4_map: &mut MirroredXdpShunV4,
+        v6_map: &mut MirroredXdpShunV6,
     ) -> usize {
         let mut cleared = 0usize;
         let c4: Vec<_> = self
@@ -1516,8 +1886,10 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
         for k in c4 {
+            // R41-T1-04: Treat KeyNotFound as already cleared so stale mirror entries
+            // are not retained indefinitely.
             match v4_map.remove(&LpmKey::new(k.1, k.0)) {
-                Ok(()) => {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
                     self.v4.remove(&k);
                     cleared += 1;
                 }
@@ -1533,8 +1905,10 @@ impl XdpShunState {
             .map(|(k, _)| *k)
             .collect();
         for k in c6 {
+            // R41-T1-04: Treat KeyNotFound as already cleared so stale mirror entries
+            // are not retained indefinitely.
             match v6_map.remove(&LpmKey::new(k.1, k.0)) {
-                Ok(()) => {
+                Ok(()) | Err(aya::maps::MapError::KeyNotFound) => {
                     self.v6.remove(&k);
                     cleared += 1;
                 }

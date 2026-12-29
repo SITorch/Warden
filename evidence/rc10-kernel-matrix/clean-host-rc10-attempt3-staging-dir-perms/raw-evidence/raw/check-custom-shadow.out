@@ -1,0 +1,5 @@
+[2026-12-23T17:38:26.554Z ERROR warden::daemon] warden config load REFUSED (integrity_or_io): /root/qual/custom-shadow.toml; integrity evidence UNKNOWN (mode UNKNOWN, refusal none); rejected configuration content was not read into the journal — run `warden --check --config /root/qual/custom-shadow.toml` for the actionable diagnostic
+Error: loading config /root/qual/custom-shadow.toml
+
+Caused by:
+    opening config directory for /root/qual/custom-shadow.toml: opening trusted directory /root/qual: /root/qual: intermediate ancestor directory mode 0775 is group writable

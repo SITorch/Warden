@@ -1,23 +1,44 @@
 # Warden packaging (release-candidate)
 
-These scripts turn the **already-built, already-qualified** portable artifact
-into candidate installable packages:
+These scripts turn the **already-built Release Candidate 14 candidate
+artifact** into candidate installable packages:
 
 | Format | Name |
 |---|---|
-| Debian/Ubuntu | `warden_0.1.0~rc.2-1_amd64.deb` |
-| RHEL/Rocky/Fedora | `warden-0.1.0~rc.2-1.x86_64.rpm` |
-| Portable | `warden-0.1.0-rc.2-linux-x86_64.tar.gz` |
+| Debian/Ubuntu | `warden_0.1.0~rc.14-1_amd64.deb` |
+| RHEL/Rocky/Fedora | `warden-0.1.0~rc.14-1.x86_64.rpm` |
+| Portable | `warden-0.1.0-rc.14-linux-x86_64.tar.gz` |
 
 GitHub rewrites `~` to `.` in release asset names. A file built here as
-`warden_0.1.0~rc.2-1_amd64.deb` is published as
-`warden_0.1.0.rc.2-1_amd64.deb` (same for the RPM); the archive bytes and the
+`warden_0.1.0~rc.14-1_amd64.deb` is published as
+`warden_0.1.0.rc.14-1_amd64.deb` (same for the RPM); the archive bytes and the
 package metadata are unchanged, and the release `SHA256SUMS` uses the download
 names so `sha256sum -c SHA256SUMS` works after downloading.
 
 They are **candidate** packages. Nothing here tags, publishes, or announces a
-release, and none of it changes the production status: `PRQ_05` is `PARTIAL`
-(6 of 7 kernel rows; Rocky Linux 10 blocked) and no soak has been run.
+release, and none of it changes the production status: `v0.1.0-rc.14` is an
+unpublished source candidate that has **not been requalified**; focused
+disposable-VM validation on the rebuilt object/artifact passed
+`xdp_cgroup_privileged` and `preopened_fd_guard` on Debian 13 and Rocky Linux
+9.9, and the full five-kernel guest matrix PASSed 5/5 on the rebuilt
+artifact/object (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu
+24.04; 252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED
+total; `evidence/rc14-kernel-matrix-rebuilt/`), while standalone exhaustive
+egress and kill-responder edge matrices, bare-host and clean-host rows and the
+soak are `NOT_RUN` on the rebuilt Release Candidate 14 object and no rc.14
+soak preregistration exists.
+The candidate rebuilds the eBPF object with verifier-compatible guard programs
+for Linux 5.14/5.15 and 6.8, fixes the `privileged.xdp_cgroup` verifier budget
+with a per-CPU `egress_pkt_scratch` map, adds the out-of-process plugin system
+(`src/plugins/`) and installer
+hardening, and keeps the rc.13 one-command installer (root `install.sh`), the
+rc.12 `ProcessIdentityEngine` tombstone-compaction fix for the historical
+rc.10 `soak.memory` growth, and the rc.12 Wave-19 fixes. Historical rc.13/rc.12/rc.11
+candidate statements, rc.10 matrix evidence and the completed rc.10 24 h soak `FAIL`
+(solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) apply only to their
+own historical artifact/object and do not transfer. Production remains
+`NOT QUALIFIED`. The last published pre-release remains `v0.1.0-rc.2`; its
+packages are historical and were built from the rc.2 artifact.
 
 ## What a package installs
 
@@ -25,7 +46,12 @@ release, and none of it changes the production status: `PRQ_05` is `PARTIAL`
 /usr/sbin/warden                                   0755 root:root
 /etc/warden/warden.toml                            0640 root:warden  (conffile)
 /usr/lib/systemd/system/warden.service             0644
+/usr/lib/systemd/system/warden-tracefs.service     0644
 /usr/lib/systemd/system/warden-deadman@.service    0644
+/usr/lib/systemd/system/warden-bpf.service         0644
+/usr/lib/systemd/system/warden-bpf.socket          0644
+/usr/lib/systemd/system/warden-priv.service        0644
+/usr/lib/systemd/system/warden-priv.socket         0644
 /usr/lib/sysusers.d/warden.conf                    0644
 /usr/share/doc/warden/                             README, CHANGELOG, LICENSE,
                                                    notices, security docs,
@@ -48,19 +74,26 @@ files are not modified.
 
 ## Integrity
 
-`packaging/artifact.env` pins the RC.2 artifact:
+`packaging/artifact.env` pins the Release Candidate 14 candidate artifact:
 
 ```
-sha256  f170751f6c6b1f6312c6b17b9a6128228b2daefd977963b7641d93cc0e85f79e
-object  1343ce72e4daee3cb9f9591ef324a23a44fa938309ec5bb47e1939a7fc57623e
+version 0.1.0-rc.14
+sha256  8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
+bytes   11553136
+object  78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90
+fnv-1a  7cc7028511f5bce3
 ```
 
-Every build script hashes its input binary and refuses to continue on a
-mismatch. The RPM spec also disables strip/build-id and re-checks the staged
-payload in `%check`, so the installed binary is byte-identical to the qualified
-artifact. For a deliberately unqualified development build set
-`WARDEN_ALLOW_UNVERIFIED=1`; the build prints a warning and must not be
-published.
+The binary is a portable candidate (`target/release/warden`, built with Zig
+0.14.1 targeting glibc 2.34; dynamically linked only to `libc` and `libm`; no
+`libgcc_s`, `libssl`/`libcrypto`; highest required symbol `GLIBC_2.34`). It has
+not been requalified; pinning its hash is
+an integrity check, not a qualification claim. Every build script hashes its
+input binary and refuses to continue on a mismatch. The RPM spec also disables
+strip/build-id and re-checks the staged payload in `%check`, so the installed
+binary is byte-identical to the pinned candidate artifact. For a deliberately
+unqualified development build set `WARDEN_ALLOW_UNVERIFIED=1`; the build prints
+a warning and must not be published.
 
 ## Build
 
@@ -72,7 +105,9 @@ published.
 * `.rpm` needs `rpmbuild` (`rpm-build` on RHEL-family, `rpm` on Debian).
   `build-all.sh` skips it with a message when it is absent.
 * The tarball is reproducible: sorted members, `root:root`, fixed mtime from
-  `SOURCE_DATE_EPOCH` (defaults to the HEAD commit time), `gzip -n`.
+  `SOURCE_DATE_EPOCH` (default `1798502400` = 2026-12-29T00:00:00Z, the rc.14
+  candidate epoch), `gzip -9n`. Rebuilding on the same source tree must produce
+  the same tarball SHA-256; the root `install.sh` pins that hash.
 
 Build individual formats:
 
@@ -82,7 +117,7 @@ Build individual formats:
 ./packaging/build-tarball.sh dist
 ```
 
-Build the RPM on a host that has `rpmbuild`, using the same verified binary:
+Build the RPM on a host that has `rpmbuild`, using the same pinned binary:
 
 ```sh
 WARDEN_BINARY=/path/to/warden ./packaging/build-rpm.sh dist
@@ -96,7 +131,7 @@ Use a disposable machine or VM; these commands really install packages.
 
 ```sh
 # Debian/Ubuntu
-sudo dpkg -i warden_0.1.0~rc.2-1_amd64.deb
+sudo dpkg -i warden_0.1.0~rc.14-1_amd64.deb
 warden --version
 systemctl is-enabled warden || echo "correctly not enabled"
 systemctl is-active  warden || echo "correctly not started"
@@ -105,15 +140,50 @@ sudo dpkg -r warden
 test -f /etc/warden/warden.toml && echo "policy preserved"
 
 # RHEL/Rocky
-sudo rpm -ivh warden-0.1.0~rc.2-1.x86_64.rpm
+sudo rpm -ivh warden-0.1.0~rc.14-1.x86_64.rpm
 # same checks, then:
 sudo rpm -e warden
 
 # Tarball
-tar xzf warden-0.1.0-rc.2-linux-x86_64.tar.gz
-sudo ./warden-0.1.0-rc.2-linux-x86_64/install.sh --prefix /usr
-sudo ./warden-0.1.0-rc.2-linux-x86_64/install.sh --uninstall
+tar xzf warden-0.1.0-rc.14-linux-x86_64.tar.gz
+sudo ./warden-0.1.0-rc.14-linux-x86_64/install.sh --prefix /usr
+sudo ./warden-0.1.0-rc.14-linux-x86_64/install.sh --uninstall
+
+# Root easy installer (bootstrap) from a checkout or the published script
+sudo ./install.sh --dry-run
+sudo ./install.sh --non-interactive --tarball warden-0.1.0-rc.14-linux-x86_64.tar.gz
+sudo ./install.sh --uninstall
 ```
+
+## Root easy installer (`install.sh`)
+
+The repository root `install.sh` is the one-command bootstrap. It is not packed
+inside the tarball (that would be circular because the tarball SHA-256 is
+pinned in the bootstrap). It:
+
+- checks prerequisites: Linux/x86_64, glibc ≥ 2.34, kernel ≥ 5.14, BTF,
+  cgroup v2, systemd, required tools, free disk, an existing installation, and
+  warns on SELinux/AppArmor;
+- verifies the pinned tarball SHA-256 before extracting it, then verifies the
+  extracted payload (including the embedded binary hash) before installing;
+- prompts on `/dev/tty` (never stdin, so `curl ... | bash` is safe) for profile
+  (`balanced` default), mode (`observe` default), optional bridge/heartbeat,
+  and service enablement (off by default), with non-interactive flags for
+  automation (`--non-interactive`, `--profile`, `--mode`, `--config`,
+  `--bridge-*`, `--heartbeat-*`, `--replace-config`, `--enable-service`);
+- writes configuration atomically, keeps a verified backup before replacement,
+  supports `--rollback-config FILE`, never prints secrets, and leaves an
+  existing `/etc/warden/warden.toml` untouched unless `--replace-config` is
+  given;
+- never enables or starts the service unless explicitly requested;
+- delegates the privileged FHS installation, config validation
+  (`warden --config-validate --strict`), and uninstall to the verified
+  `packaging/tarball/install.sh` (uninstall keeps policy and state).
+
+The tarball build is reproducible with `SOURCE_DATE_EPOCH=1798502400` by
+default; the root installer's `PINNED_TARBALL_SHA256` must match the tarball
+built from the final doc/packaging tree, and `packaging/test.sh` asserts that
+pin.
 
 ## Non-goals
 

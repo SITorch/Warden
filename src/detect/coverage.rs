@@ -54,14 +54,13 @@ impl Detector {
             // Reclaim exited PID entries across bounded stateful engines with
             // (pid, starttime) anchoring so dead short-lived PIDs neither bloat
             // RAM nor evict live actors.
+            // R22-T2-07: On anchored exit, only evict the matching (pid, st) anchor.
             match resolved_starttime {
                 Some(st) => {
                     let mut pe = self.proc_evidence.borrow_mut();
                     pe.remove(&(e.actor_pid, st));
-                    pe.remove(&(e.actor_pid, 0));
                     let mut pt = self.provenance_tier_cache.borrow_mut();
                     pt.remove(&(e.actor_pid, st));
-                    pt.remove(&(e.actor_pid, 0));
                 }
                 None => {
                     self.proc_evidence
@@ -184,9 +183,13 @@ impl Detector {
             Kind::Mprotect | Kind::Connect => {
                 let is_rwx = e.kind == Kind::Mprotect;
                 let is_ext_connect = e.kind == Kind::Connect
-                    && e.dest
-                        .as_deref()
-                        .is_some_and(|d| !d.starts_with("127.") && !d.starts_with("[::1]"));
+                    && e.dest.as_deref().is_some_and(|d| {
+                        crate::detect::split_ip_port(d)
+                            .0
+                            .as_deref()
+                            .and_then(crate::net_canon::parse_canonical_ip)
+                            .is_some_and(|ip| !ip.is_loopback() && !ip.is_unspecified())
+                    });
                 if let Some(esc) = self.io_uring_guard.borrow_mut().record_post_ring_activity(
                     e.actor_pid,
                     starttime,
@@ -505,16 +508,20 @@ impl Detector {
             );
         }
         let exe_s = exe_opt.unwrap_or("");
+        // R34-T2-02: Canonicalize exe_s once and delegate staging check to is_staging_or_ephemeral_exe.
+        let canon_exe = crate::detect::canonicalize_lexical_path(exe_s);
         let is_deleted = exe_s.ends_with(" (deleted)") || exe_s.starts_with("/memfd:");
-        let is_staging = exe_s.starts_with("/tmp/")
-            || exe_s.starts_with("/dev/shm/")
-            || exe_s.starts_with("/var/tmp/");
+        let is_staging = crate::detect::is_staging_or_ephemeral_exe(&canon_exe);
         let is_rwx = e.kind == Kind::Mprotect;
         let is_uring = e.kind == Kind::BpfLoad && e.filename == "io_uring_create";
         let is_ext_egress = e.kind == Kind::Connect
-            && e.dest
-                .as_deref()
-                .is_some_and(|d| !d.starts_with("127.") && !d.starts_with("[::1]"));
+            && e.dest.as_deref().is_some_and(|d| {
+                crate::detect::split_ip_port(d)
+                    .0
+                    .as_deref()
+                    .and_then(crate::net_canon::parse_canonical_ip)
+                    .is_some_and(|ip| !ip.is_loopback() && !ip.is_unspecified())
+            });
         if is_ext_egress {
             if let Some(dest) = e.dest.as_deref() {
                 if let Some(ex) = self.exfil_correlator.borrow_mut().evaluate_external_egress(
@@ -563,7 +570,7 @@ impl Detector {
             } else {
                 self.provenance_tier_cache
                     .borrow()
-                    .get(&cache_key)
+                    .peek(&cache_key)
                     .and_then(|entry| {
                         (entry.exe == exe_s
                             && now.saturating_duration_since(entry.cached_at)
@@ -595,9 +602,6 @@ impl Detector {
                     cache.retain(|_, v| {
                         now.saturating_duration_since(v.cached_at) <= PROVENANCE_TIER_TTL
                     });
-                    if cache.len() >= 2048 {
-                        cache.clear();
-                    }
                 }
                 cache.insert(
                     cache_key,
@@ -611,11 +615,12 @@ impl Detector {
                 (unpackaged, trusted)
             } else {
                 // Never cache transient inspection failures.
-                let sys_path = exe_s.starts_with("/usr/")
-                    || exe_s.starts_with("/bin/")
-                    || exe_s.starts_with("/sbin/")
-                    || exe_s.starts_with("/lib/")
-                    || exe_s.starts_with("/lib64/");
+                // R34-T2-02: Check canonicalized path so `/usr/../tmp/payload` cannot masquerade as system.
+                let sys_path = canon_exe.starts_with("/usr/")
+                    || canon_exe.starts_with("/bin/")
+                    || canon_exe.starts_with("/sbin/")
+                    || canon_exe.starts_with("/lib/")
+                    || canon_exe.starts_with("/lib64/");
                 (!sys_path, false)
             }
         } else {

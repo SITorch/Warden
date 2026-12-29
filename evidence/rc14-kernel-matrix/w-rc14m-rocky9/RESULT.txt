@@ -1,0 +1,5 @@
+guest=w-rc14m-rocky9
+pass=251
+fail=1
+blocked=0
+verdict=FAIL

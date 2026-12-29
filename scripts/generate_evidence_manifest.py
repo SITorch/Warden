@@ -59,11 +59,14 @@ def main() -> None:
         "systemd/warden-tracefs.service",
         "systemd/warden-deadman@.service",
         "systemd/warden-bpf.service",
+        "systemd/warden-bpf.socket",
         "systemd/warden-priv.service",
+        "systemd/warden-priv.socket",
         "systemd/warden.sysusers",
         "systemd/warden-broker.conf.example",
         "systemd/warden-priv.conf.example",
         "systemd/warden-xdp.conf.example",
+        "systemd/warden-xdp-enforce.conf.example",
         "systemd/warden-observe-minimal.conf.example",
         "bpf/warden.h",
         "bpf/warden.bpf.c",
@@ -74,7 +77,10 @@ def main() -> None:
     release_bin = args.binary
     bpf_obj = ROOT / "bpf" / "warden.bpf.o"
     # W8-L32: Derive artifact digest dynamically from the current binary (or BPF object if unbuilt).
+    release_bin_size = None
     if release_bin.is_file():
+        # R42-T3-03: Stat and hash release_bin once and reuse both in the table row.
+        release_bin_size = release_bin.stat().st_size
         artifact_digest = sha256_file(release_bin)
         artifact_label = f"`{artifact_digest[:12]}…` (`{release_bin.name}`)"
     elif bpf_obj.is_file():
@@ -111,9 +117,13 @@ def main() -> None:
         p = ROOT / rel
         if p.is_file():
             lines.append(f"| `{rel}` | {p.stat().st_size} | `{sha256_file(p)}` |")
-    if release_bin.is_file():
+    if release_bin_size is not None:
+        try:
+            bin_rel = str(release_bin.resolve().relative_to(ROOT.resolve()))
+        except ValueError:
+            bin_rel = str(release_bin)
         lines.append(
-            f"| `target/release/warden` | {release_bin.stat().st_size} | `{sha256_file(release_bin)}` |"
+            f"| `{bin_rel}` | {release_bin_size} | `{artifact_digest}` |"
         )
     lines += [
         "",

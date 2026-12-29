@@ -109,8 +109,12 @@ fn w7_03_dual_arity_xattr_programs_present_and_btf_preflight_wired() {
     }
 
     let loader = source_scan::module_source("src/loader.rs");
-    assert!(loader.contains("select_host_inode_setxattr_variant"));
-    assert!(loader.contains("select_host_inode_removexattr_variant"));
+    assert!(
+        loader.contains("load_host_btf")
+            && loader.contains("select_inode_setxattr_variant")
+            && loader.contains("select_inode_removexattr_variant"),
+        "W7-03: loader must select the dual-arity xattr variants from the cached host BTF"
+    );
 }
 
 #[test]

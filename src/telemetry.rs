@@ -404,10 +404,17 @@ pub fn visibility_dimensions(
             MeasurementStatus::Verified if c.degraded && c.critical => {
                 log::debug!("critical telemetry claim is degraded: {}", c.name);
                 critical = true;
+                // R34-T1-02: A degraded required/critical sensor reduces coverage completeness.
+                if c.required {
+                    blind = true;
+                }
             }
             MeasurementStatus::Verified if c.degraded => {
                 log::debug!("telemetry claim is degraded: {}", c.name);
                 degraded = true;
+                if c.required {
+                    blind = true;
+                }
             }
             MeasurementStatus::Verified if c.recovering => {
                 log::debug!("telemetry claim is recovering: {}", c.name);

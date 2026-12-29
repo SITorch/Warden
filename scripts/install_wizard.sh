@@ -83,10 +83,29 @@ if [[ "$PREFIX" == "/" || "$CONFIG_DIR" == "/" || "$UNIT_DIR" == "/" ]]; then
 fi
 SBINDIR_CHECK="$PREFIX/sbin"
 LIBEXEC_DIR="$PREFIX/libexec/warden"
+# R33-T3-05: Reject symlinked ancestors unconditionally (not only in --test-mode),
+# while tolerating standard root-owned FHS compatibility symlinks (/lib, /lib64, /bin, /sbin, /var/run).
+check_no_symlink_ancestors() {
+  local cur="$1"
+  while [[ -n "$cur" && "$cur" != "/" && "$cur" != "." ]]; do
+    if [[ -L "$cur" ]]; then
+      case "$cur" in
+        /lib|/lib64|/bin|/sbin|/var/run) ;;
+        *) fail "refusing symlinked path component: $cur (in $1)" ;;
+      esac
+    fi
+    local parent
+    parent="$(dirname -- "$cur")"
+    [[ "$parent" == "$cur" ]] && break
+    cur="$parent"
+  done
+}
+
 for p in "$PREFIX" "$SBINDIR_CHECK" "$LIBEXEC_DIR" "$CONFIG_DIR" "$UNIT_DIR" "$DOC_DIR"; do
   [[ "$p" == *".."* ]] && fail "refusing a path containing '..': $p"
-  # WRD-30 / WARDEN-V6-31: Refuse symlinked installation targets (including $SBINDIR) unconditionally.
+  # WRD-30 / WARDEN-V6-31 / R33-T3-05: Refuse symlinked installation targets and ancestors unconditionally.
   [[ -L "$p" ]] && fail "refusing symlink target directory: $p"
+  check_no_symlink_ancestors "$p"
 done
 if ((ENABLE_SERVICE && UNINSTALL)); then fail "--enable-service is invalid with --uninstall"; fi
 
@@ -110,14 +129,16 @@ if ((UNINSTALL)); then
   TARGET_GRANT_EARLY="$UNIT_DIR/warden-tracefs.service"
   TARGET_GRANT_HELPER_EARLY="$LIBEXEC_DIR/warden-tracefs-grant"
   TARGET_BROKER_UNIT_EARLY="$UNIT_DIR/warden-bpf.service"
+  TARGET_BROKER_SOCKET_EARLY="$UNIT_DIR/warden-bpf.socket"
   TARGET_PRIV_UNIT_EARLY="$UNIT_DIR/warden-priv.service"
+  TARGET_PRIV_SOCKET_EARLY="$UNIT_DIR/warden-priv.socket"
   TARGET_BROKER_IDS_EARLY="$CONFIG_DIR/broker-ids.env"
   TARGET_DOC_EARLY="$DOC_DIR/README.md"
   if ((UID_NOW_EARLY != 0)) && ((YES == 0)) && ((TEST_MODE == 0)); then
     log "preview only: uninstall requires root or --yes; nothing removed"
     exit 0
   fi
-  for target_early in "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_GRANT_EARLY" "$TARGET_GRANT_HELPER_EARLY" "$TARGET_BROKER_UNIT_EARLY" "$TARGET_PRIV_UNIT_EARLY" "$TARGET_BROKER_IDS_EARLY" "$TARGET_DOC_EARLY"; do
+  for target_early in "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" "$TARGET_GRANT_EARLY" "$TARGET_GRANT_HELPER_EARLY" "$TARGET_BROKER_UNIT_EARLY" "$TARGET_BROKER_SOCKET_EARLY" "$TARGET_PRIV_UNIT_EARLY" "$TARGET_PRIV_SOCKET_EARLY" "$TARGET_BROKER_IDS_EARLY" "$TARGET_DOC_EARLY"; do
     [[ -L "$target_early" ]] && fail "refusing to remove symlink target file: $target_early"
     if ((TEST_MODE)); then
       resolved="$(realpath -m -- "$target_early")"
@@ -125,7 +146,7 @@ if ((UNINSTALL)); then
     fi
   done
   if ((YES == 0)); then
-    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY, $TARGET_DEADMAN_EARLY, $TARGET_GRANT_EARLY, $TARGET_GRANT_HELPER_EARLY, $TARGET_BROKER_UNIT_EARLY, $TARGET_PRIV_UNIT_EARLY, $TARGET_BROKER_IDS_EARLY and $TARGET_DOC_EARLY: " ANSWER
+    read -r -p "Type UNINSTALL to remove only $TARGET_BIN_EARLY, $TARGET_UNIT_EARLY, $TARGET_DEADMAN_EARLY, $TARGET_GRANT_EARLY, $TARGET_GRANT_HELPER_EARLY, $TARGET_BROKER_UNIT_EARLY, $TARGET_BROKER_SOCKET_EARLY, $TARGET_PRIV_UNIT_EARLY, $TARGET_PRIV_SOCKET_EARLY, $TARGET_BROKER_IDS_EARLY and $TARGET_DOC_EARLY: " ANSWER
     [[ "$ANSWER" == "UNINSTALL" ]] || fail "authorization not given; nothing removed"
   fi
   # Stop the guardian (which stops the grant through PartOf=) and restore the
@@ -134,13 +155,15 @@ if ((UNINSTALL)); then
   # still mounted; both steps are idempotent.
   if ((TEST_MODE == 0)) && ((UID_NOW_EARLY == 0)); then
     if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
-      systemctl stop warden.service 2>/dev/null || true
-      systemctl stop warden-bpf.service 2>/dev/null || true
-      systemctl stop warden-priv.service 2>/dev/null || true
-      systemctl stop warden-tracefs.service 2>/dev/null || true
-      systemctl disable warden.service 2>/dev/null || true
-      systemctl disable warden-bpf.service 2>/dev/null || true
-      systemctl disable warden-priv.service 2>/dev/null || true
+      # L5-01/L5-02: stop activation sockets before broker services in one
+      # transaction so a queued connection cannot respawn a broker, then
+      # disable all six shipped units.
+      systemctl stop warden.service warden-bpf.socket warden-priv.socket \
+        warden-bpf.service warden-priv.service warden-tracefs.service \
+        2>/dev/null || true
+      systemctl disable warden.service warden-bpf.socket warden-priv.socket \
+        warden-bpf.service warden-priv.service warden-tracefs.service \
+        2>/dev/null || true
     fi
     if [[ -x "$TARGET_GRANT_HELPER_EARLY" ]]; then
       "$TARGET_GRANT_HELPER_EARLY" restore 2>/dev/null \
@@ -151,7 +174,8 @@ if ((UNINSTALL)); then
   fi
   rm -f "$TARGET_BIN_EARLY" "$TARGET_UNIT_EARLY" "$TARGET_DEADMAN_EARLY" \
     "$TARGET_GRANT_EARLY" "$TARGET_GRANT_HELPER_EARLY" \
-    "$TARGET_BROKER_UNIT_EARLY" "$TARGET_PRIV_UNIT_EARLY" \
+    "$TARGET_BROKER_UNIT_EARLY" "$TARGET_BROKER_SOCKET_EARLY" \
+    "$TARGET_PRIV_UNIT_EARLY" "$TARGET_PRIV_SOCKET_EARLY" \
     "$TARGET_BROKER_IDS_EARLY" "$TARGET_DOC_EARLY"
   rmdir "$LIBEXEC_DIR" 2>/dev/null || true
   rmdir "$DOC_DIR" 2>/dev/null || true
@@ -183,7 +207,9 @@ TARGET_CONF="$CONFIG_DIR/warden.toml"
 TARGET_SAMPLE="$CONFIG_DIR/warden.toml.sample"
 TARGET_UNIT="$UNIT_DIR/warden.service"
 TARGET_BROKER_UNIT="$UNIT_DIR/warden-bpf.service"
+TARGET_BROKER_SOCKET="$UNIT_DIR/warden-bpf.socket"
 TARGET_PRIV_UNIT="$UNIT_DIR/warden-priv.service"
+TARGET_PRIV_SOCKET="$UNIT_DIR/warden-priv.socket"
 TARGET_BROKER_IDS="$CONFIG_DIR/broker-ids.env"
 TARGET_DOC="$DOC_DIR/README.md"
 
@@ -245,7 +271,9 @@ log "preview: sample -> $TARGET_SAMPLE (0600)"
 log "preview: unit $UNIT_SOURCE -> $TARGET_UNIT (0644)"
 log "preview: unit $REPO_DIR/systemd/warden-tracefs.service -> $UNIT_DIR/warden-tracefs.service (0644)"
 log "preview: opt-in broker unit $REPO_DIR/systemd/warden-bpf.service -> $TARGET_BROKER_UNIT (0644; not enabled)"
+log "preview: opt-in broker socket $REPO_DIR/systemd/warden-bpf.socket -> $TARGET_BROKER_SOCKET (0644; not enabled)"
 log "preview: opt-in responder broker unit $REPO_DIR/systemd/warden-priv.service -> $TARGET_PRIV_UNIT (0644; not enabled)"
+log "preview: opt-in responder broker socket $REPO_DIR/systemd/warden-priv.socket -> $TARGET_PRIV_SOCKET (0644; not enabled)"
 log "preview: broker account ids -> $TARGET_BROKER_IDS (0640 root:warden; required only when opting into a broker split)"
 log "preview: helper $REPO_DIR/scripts/warden-tracefs-grant.sh -> $LIBEXEC_DIR/warden-tracefs-grant (0755)"
 log "preview: docs -> $TARGET_DOC (0644)"
@@ -262,7 +290,7 @@ TARGET_GRANT="$UNIT_DIR/warden-tracefs.service"
 TARGET_GRANT_HELPER="$LIBEXEC_DIR/warden-tracefs-grant"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 TARGET_BACKUP="$TARGET_CONF.before-wizard.$STAMP"
-for target_file in "$SBINDIR" "$LIBEXEC_DIR" "$TARGET_BIN" "$TARGET_CONF" "$TARGET_SAMPLE" "$TARGET_UNIT" "$TARGET_DEADMAN" "$TARGET_GRANT" "$TARGET_GRANT_HELPER" "$TARGET_BROKER_UNIT" "$TARGET_PRIV_UNIT" "$TARGET_BROKER_IDS" "$TARGET_DOC" "$TARGET_BACKUP"; do
+for target_file in "$SBINDIR" "$LIBEXEC_DIR" "$TARGET_BIN" "$TARGET_CONF" "$TARGET_SAMPLE" "$TARGET_UNIT" "$TARGET_DEADMAN" "$TARGET_GRANT" "$TARGET_GRANT_HELPER" "$TARGET_BROKER_UNIT" "$TARGET_BROKER_SOCKET" "$TARGET_PRIV_UNIT" "$TARGET_PRIV_SOCKET" "$TARGET_BROKER_IDS" "$TARGET_DOC" "$TARGET_BACKUP"; do
   [[ -L "$target_file" ]] && fail "refusing to overwrite symlink target: $target_file"
   if ((TEST_MODE)); then
     resolved="$(realpath -m -- "$target_file")"
@@ -292,11 +320,12 @@ if ((UID_NOW == 0)) && ((TEST_MODE == 0)); then
   CONF_MODE="0640"
   CONF_OWNER_ARGS=(-o root -g warden)
   if [[ -d /usr/lib/sysusers.d && -r "$REPO_DIR/systemd/warden.sysusers" ]]; then
+    [[ -L /usr/lib/sysusers.d || -L /usr/lib/sysusers.d/warden.conf ]] && fail "refusing to overwrite symlink target: /usr/lib/sysusers.d/warden.conf"
     install -m 0644 "$REPO_DIR/systemd/warden.sysusers" /usr/lib/sysusers.d/warden.conf
   fi
 fi
 
-mkdir -p "$SBINDIR" "$LIBEXEC_DIR" "$UNIT_DIR" "$DOC_DIR"
+install -d -m 0755 "$SBINDIR" "$LIBEXEC_DIR" "$UNIT_DIR" "$DOC_DIR"
 install -d -m 0750 "${CONF_OWNER_ARGS[@]}" "$CONFIG_DIR"
 install -m 0755 "$BINARY" "$TARGET_BIN"
 install -m 0755 "$REPO_DIR/scripts/warden-tracefs-grant.sh" "$TARGET_GRANT_HELPER"
@@ -307,8 +336,14 @@ fi
 if [[ -r "$REPO_DIR/systemd/warden-bpf.service" ]]; then
   install -m 0644 "$REPO_DIR/systemd/warden-bpf.service" "$TARGET_BROKER_UNIT"
 fi
+if [[ -r "$REPO_DIR/systemd/warden-bpf.socket" ]]; then
+  install -m 0644 "$REPO_DIR/systemd/warden-bpf.socket" "$TARGET_BROKER_SOCKET"
+fi
 if [[ -r "$REPO_DIR/systemd/warden-priv.service" ]]; then
   install -m 0644 "$REPO_DIR/systemd/warden-priv.service" "$TARGET_PRIV_UNIT"
+fi
+if [[ -r "$REPO_DIR/systemd/warden-priv.socket" ]]; then
+  install -m 0644 "$REPO_DIR/systemd/warden-priv.socket" "$TARGET_PRIV_SOCKET"
 fi
 # rc.9 broker split: the broker CLI authenticates the exact numeric core
 # UID/GID. Resolve the dedicated `warden` and `warden-priv` accounts once at
@@ -375,5 +410,5 @@ if ((SELF_TEST)); then
 fi
 
 log "final report: os=$OS_NAME kernel=$KERNEL profile=${PROFILE:-$RECOMMENDED} mode=$(grep -m1 '^mode' "$TARGET_CONF" | tr -d '\r')"
-log "final report: installed binary=$TARGET_BIN config=$TARGET_CONF unit=$TARGET_UNIT opt-in-brokers=$TARGET_BROKER_UNIT,$TARGET_PRIV_UNIT"
+log "final report: installed binary=$TARGET_BIN config=$TARGET_CONF unit=$TARGET_UNIT opt-in-brokers=$TARGET_BROKER_UNIT,$TARGET_BROKER_SOCKET,$TARGET_PRIV_UNIT,$TARGET_PRIV_SOCKET"
 log "final report: validate with '$TARGET_BIN --check --strict --config $TARGET_CONF'; observe with '$TARGET_BIN --health'"

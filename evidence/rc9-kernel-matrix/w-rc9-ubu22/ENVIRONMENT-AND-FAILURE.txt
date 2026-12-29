@@ -1,0 +1,20 @@
+## guest identity
+uname=Linux w-rc9-ubu22 5.15.0-208-generic #218-Ubuntu SMP Wed Dec 2 18:48:38 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 22.04.5 LTS"
+VERSION_ID="22.04"
+lsm=lockdown,capability,landlock,yama,apparmor,bpf
+cmdline=BOOT_IMAGE=/boot/vmlinuz-5.15.0-208-generic root=UUID=9187201e-ecab-4a18-86fe-15b866524cf2 ro quiet splash lsm=lockdown,capability,landlock,yama,apparmor,bpf console=tty1 console=ttyS0 vt.handoff=7
+gcc=gcc (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0
+python3=Python 3.10.12
+
+## first critical LSM attach failure
+[2026-12-21T14:35:02.655Z ERROR warden::loader::attach] endpoint:self_degraded: critical LSM hook warden_guard_bprm_commit on lsm/bprm_committing_creds FAILED to attach (the BPF_PROG_LOAD syscall failed. Verifier output: R1 type=ctx expected=fp
+
+## verifier rejection summary
+
+## rollback / degraded state
+[2026-12-21T14:35:03.002Z WARN  warden::loader::attach] enforce: incomplete BPF-LSM attachment (0/7 LSM hooks attached (warden_guard_file_mprotect=DETACHED, warden_guard_file_open=DETACHED, warden_guard_file_permission=DETACHED, warden_guard_inode_rename=DETACHED, warden_guard_inode_setattr=DETACHED, warden_guard_inode_unlink=DETACHED, warden_guard_mmap_file=DETACHED); reason: endpoint:self_degraded: critical LSM hook warden_guard_bprm_commit on lsm/bprm_committing_creds FAILED to attach (the BPF_PROG_LOAD syscall failed. Verifier output: R1 type=ctx expected=fp
+[2026-12-21T14:35:03.131Z WARN  warden::daemon] BPF-LSM enforcing programs NOT attached — running detection-only. The guarded-files policy will be resolved and logged but nothing is denied in-kernel. Enable the `bpf` LSM (add it to the boot `lsm=` list and reboot) to arm enforcement.
+
+## armed refusal
+    enforce: arm=true requested but file enforcement is not effective (no BPF-LSM program attached or guarded-inode map unavailable); refusing to write the arm slot because nothing would deny. Check the active `bpf` LSM and kernel CAP_BPF, then restart WARDEN.

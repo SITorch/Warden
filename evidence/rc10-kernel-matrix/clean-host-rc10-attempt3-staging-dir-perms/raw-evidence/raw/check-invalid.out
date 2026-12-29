@@ -1,0 +1,5 @@
+[2026-12-23T17:38:26.560Z ERROR warden::daemon] warden config load REFUSED (integrity_or_io): /root/qual/invalid.toml; integrity evidence UNKNOWN (mode UNKNOWN, refusal none); rejected configuration content was not read into the journal — run `warden --check --config /root/qual/invalid.toml` for the actionable diagnostic
+Error: loading config /root/qual/invalid.toml
+
+Caused by:
+    opening config directory for /root/qual/invalid.toml: opening trusted directory /root/qual: /root/qual: intermediate ancestor directory mode 0775 is group writable

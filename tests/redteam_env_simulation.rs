@@ -159,6 +159,8 @@ fn redteam_four_sector_simulation_and_fp_audit() {
         cap_old: 0,
         cap_new: 0x3fffffffff,
         user_ns_changed: false,
+        any_id_to_root: false,
+        non_eff_cap_gain: false,
     });
     let f2a = det.judge_and_drain(&e_privesc);
     summarize(

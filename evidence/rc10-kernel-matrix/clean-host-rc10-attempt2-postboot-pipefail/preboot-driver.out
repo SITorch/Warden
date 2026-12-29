@@ -1,0 +1,69 @@
+=== clean-host rc.10 pre-reboot row ===
+started=2026-12-23T17:30:34+00:00 boot_id=06f2012f-e90d-441f-b633-90ad5df51720
+kernel=6.12.122+deb13-amd64 os=Debian GNU/Linux 13 (trixie)
+lsm=lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm
+glibc=glibc 2.41
+cgroup2=present
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.environment | fresh VM: root, systemd, active bpf LSM, tracefs, no prior Warden install
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.artifact.sha256 | 9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.artifact.version | warden 0.1.0-rc.10 — eBPF object 2249120 bytes (fnv-1a c05189a4cf75ef6d)
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.artifact.linkage | no libssl/libcrypto linkage
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.shipped.tree | shipped wizard, units, helper and docs staged under /root/qual/shipped
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.guard.authorized_uid_baseline | uid 65534 can read the guarded file before arming (DAC permits it)
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.policy.profile | generated the balanced profile with the final artifact
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.policy.armed_check | --check --strict accepted the armed guarded-file policy
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.policy.shadow_check | --check --strict accepted the shadow guarded-file policy
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.policy.invalid_check | invalid reload policy was refused by --check
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.preview | preview refused authorization and wrote nothing
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.test_mode_guard | --test-mode refused non-/tmp targets
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.exit | shipped wizard exited 0 with --unattended --enable-service
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.binary | installed binary is the final rc.10 artifact
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.unit.warden.service | installed byte-for-byte from the shipped unit
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.unit.warden-tracefs.service | installed byte-for-byte from the shipped unit
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.unit.warden-deadman@.service | installed byte-for-byte from the shipped unit
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.unit.warden-bpf.service | installed byte-for-byte from the shipped unit
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.unit.warden-priv.service | installed byte-for-byte from the shipped unit
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.grant_helper | tracefs grant helper installed byte-for-byte
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.config_mode | installed policy is 0640 root:warden
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.broker_optin | opt-in broker units were installed but not enabled
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.accounts | dedicated warden and warden-priv accounts/groups exist
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.broker_ids | broker-ids.env is 0640 root:warden and matches the installed account ids
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.installer.default_local_attach | default warden.service still uses local attach
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.units.verify | systemd-analyze verify accepted all five shipped units
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.service.active | warden.service reached active
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.service.enabled | warden.service is enabled
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.service.armed | startup journal reports the armed guarded-file state
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.tracefs.active | warden-tracefs.service is active
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.tracefs.grant | tracefs is 0 989 750 with fstype tracefs
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.tracefs.state | grant state file exists at mode 0600
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.tracefs.read_as_warden | the warden account can read a tracepoint id
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.tracefs.dac_boundary | the warden account cannot read /etc/shadow
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.capabilities.no_dac | CapBnd=000000c000281020 CapEff=0000008000080020: no CAP_DAC_OVERRIDE/READ_SEARCH
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.capabilities.setup_dropped | CapEff=0000008000080020: setup-only CAP_SYS_ADMIN/CAP_PERFMON/CAP_NET_ADMIN dropped after attach
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.capabilities.recorded | CapEff=0000008000080020 CapBnd=000000c000281020 CapAmb=0000000000000000
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.cli.check_root | --check --strict accepted the installed policy as root
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.cli.check_warden | --check --strict accepted the installed policy as warden
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.cli.self_test | self-test exited 0 with artifact_integrity PASS
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.guard.denies_read | root read of the guarded file returned EPERM while armed
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.guard.denies_write | root append to the guarded file returned EPERM while armed
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.guard.denies_unlink | root unlink of the guarded file returned EPERM while armed
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.guard.inode_intact | the guarded file still exists after the refused unlink
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.guard.authorized_uid_allowed | authorized uid 65534 still reads the guarded file
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.guard.content_unchanged | guarded file SHA-256 is unchanged: da9364cdfa99b7e41fa75642e578fbfba9e77a10e9d54939fc5afd87cb6840a7
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.guard.denial_record | the armed refusals produced a HIGH access_denied record
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.reload.disarm_applied | SIGHUP applied arm=false
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.reload.disarm_restores_access | the same root read is allowed after the disarm reload
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.reload.rearm_applied | SIGHUP applied arm=true
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.reload.rearm_denies | the root read is denied again after the re-arm reload
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.reload.invalid_rejected | an invalid reload was rejected and the old policy was kept
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.reload.invalid_stays_active | the service stayed active across the invalid reload
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.reload.invalid_keeps_guard | the old armed guard still denies after the invalid reload
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.reload.valid_restored | a valid reload restored the armed policy
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.restart.invalid_failed | an invalid restart reached the failed state
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.restart.invalid_result | systemd recorded Result=exit-code
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.restart.deadman_alert | the deadman unit fired 8 alert(s)
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.restart.recovered | a valid restart recovered the service
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.restart.rearmed | the recovered service reported ARMED
+CLASSIFICATION: EXECUTED AND PASSED | cleanhost.restart.denial_restored | the guard denies again after recovery
+pre-reboot row finished at 2026-12-23T17:31:33+00:00
+FAILED=0 BLOCKED=0

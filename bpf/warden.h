@@ -30,6 +30,7 @@
 /* W8-H02: Synthetic flag stamped into e->aux by warden_on_move_mount(2) so
  * userspace judge_mount never discards detached open_tree+move_mount under bind_only=true. */
 #define WARDEN_MOUNT_MOVE_MOUNT 0x80000000U
+#define WARDEN_MOUNT_MOVE_SRC_TRUNCATED 0x10000000u
 #define WARDEN_MOUNT_PIVOT_ROOT 0x40000000U
 #define WARDEN_MOUNT_UMOUNT     0x20000000U
 
@@ -76,7 +77,22 @@
 #define WARDEN_MOUNT_FS_DEBUGFS    3u
 #define WARDEN_MOUNT_FS_TRACEFS    4u
 #define WARDEN_MOUNT_FS_SECURITYFS 5u
+#define WARDEN_MOUNT_FS_DEVTMPFS   6u
+#define WARDEN_MOUNT_FS_PROC       7u
+#define WARDEN_MOUNT_FS_SYSFS      8u
 #define WARDEN_MOUNT_TARGET_ROOT   0x100u
+
+/* R24-T1-01: Non-effective UID-to-root and cap_permitted/cap_ambient gain flags
+ * packed into upper bits of e->target_pid on WARDEN_CREDS (low 2 bits carry
+ * user_ns transition: 0=same, 1=sandbox unshare, 2=init_user_ns escape). */
+#define WARDEN_CREDS_USERNS_MASK        0x3u
+#define WARDEN_CREDS_F_ANY_ID_TO_ROOT   0x100u
+#define WARDEN_CREDS_F_NON_EFF_CAP_GAIN 0x200u
+
+/* R26-T2-02 / R32-T1-06: Source-path marker stamped into e->aux on the second (old_dentry)
+ * WARDEN_FILE_RENAME record so userspace never double-counts bursts or misclassifies
+ * reverse renames out of persistence / ransomware extensions. */
+#define WARDEN_FILE_F_SRC_PATH          0x80000000u
 
 /* What kind of host event this record describes. Numbered, never reordered:
  * new kinds only ever append, so an old userspace decoding a new record simply

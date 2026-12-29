@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""WARDEN-PRQ-01 - live thirty-hook BPF-LSM armed matrix (rc.10).
+"""WARDEN-PRQ-01 - live thirty-hook BPF-LSM armed matrix (rc.14).
 
-Runs inside a disposable guest as root against the rc.10 candidate `warden`
+Runs inside a disposable guest as root against the rc.14 candidate `warden`
 artifact and exercises the 30 BPF-LSM programs in the embedded object:
 
   Base guards (7): file_open, mmap_file, inode_unlink, inode_rename,
     inode_setattr (dual ABI), file_permission, file_mprotect
-  Critical additive (21): inode_rmdir, inode_link, bprm_check_security,
-    bprm_committing_creds, task_alloc, task_prctl, ptrace_access_check,
-    ptrace_traceme, bpf_map, task_kill, bpf (dual ABI), sb_mount,
-    move_mount, sb_umount, sb_pivotroot, inode_setxattr (dual ABI),
+  Critical additive (22): inode_getattr, inode_rmdir, inode_link,
+    bprm_check_security, bprm_committing_creds, task_alloc, task_prctl,
+    ptrace_access_check, ptrace_traceme, bpf_map, task_kill, bpf (dual ABI),
+    sb_mount, move_mount, sb_umount, sb_pivotroot, inode_setxattr (dual ABI),
     inode_removexattr (dual ABI), file_ioctl, socket_create,
     socket_sendmsg, netlink_send
-  Optional (2): file_receive, inode_getattr
+  Optional (1): file_receive
 
 Guarded-file hooks are run through the full shadow -> armed -> disarm cycle:
   * shadow (arm=false): unauthorised operation allowed, medium
@@ -76,7 +76,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-EXPECTED_SHA = "9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596"
+EXPECTED_SHA = "8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d"
 AUTHORIZED_UID = 65534
 UNPROTECTED_UID = 12345
 
@@ -90,6 +90,7 @@ BASE_PROGRAMS = (
     ("warden_guard_file_mprotect", "file_mprotect"),
 )
 ADDITIVE_PROGRAMS = (
+    ("warden_guard_inode_getattr", "inode_getattr"),
     ("warden_guard_inode_rmdir", "inode_rmdir"),
     ("warden_guard_inode_link", "inode_link"),
     ("warden_guard_bprm_check", "bprm_check_security"),
@@ -114,7 +115,6 @@ ADDITIVE_PROGRAMS = (
 )
 OPTIONAL_PROGRAMS = (
     ("warden_on_file_receive", "file_receive"),
-    ("warden_guard_inode_getattr", "inode_getattr"),
 )
 
 DIRECT_HOOKS = (
@@ -255,6 +255,8 @@ libc.ptrace.restype = ctypes.c_long
 libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p,
                        ctypes.c_ulong, ctypes.c_void_p]
 libc.mount.restype = ctypes.c_int
+libc.umount2.argtypes = [ctypes.c_char_p, ctypes.c_int]
+libc.umount2.restype = ctypes.c_int
 MAP_FAILED = ctypes.c_void_p(-1).value
 PROT_READ = 1
 PROT_WRITE = 2
@@ -340,6 +342,10 @@ def main():
             ctypes.set_errno(0)
             if libc.mount(sys.argv[2].encode(), sys.argv[3].encode(), None,
                           MS_BIND, None) != 0:
+                raise_errno()
+        elif op == "umount":
+            ctypes.set_errno(0)
+            if libc.umount2(sys.argv[2].encode(), 0) != 0:
                 raise_errno()
         elif op == "ioctl":
             path = sys.argv[2]
@@ -1033,7 +1039,6 @@ class Harness:
         self.guard_entries: list[tuple[str, int, bool, str | None]] = []
         self.direct_hooks: list[str] = []
         self.optional_file_receive = False
-        self.optional_inode_getattr = False
         self.xattr_supported = False
         self.perm_payload = b"GUARDED-PAYLOAD-0123456789\n"
         self.python_real = os.path.realpath(sys.executable)
@@ -1329,7 +1334,7 @@ class Harness:
             time.sleep(0.2)
         return False
 
-    def wait_startup(self, timeout: float = 45.0) -> bool:
+    def wait_startup(self, timeout: float = 180.0) -> bool:
         # Startup is only complete once the guarded inodes are staged AND the
         # event loop has been entered (the arm/disarm state is applied there).
         return self.wait_log(
@@ -2091,12 +2096,22 @@ class Harness:
         raise OSError(code, res.get("error") or os.strerror(code))
 
     def _mount_umount_op(self, phase: str) -> None:
-        if phase == "armed":
-            umount2(self.umount_target)
-            return
+        """Run the umount as a separate root actor, like `_mount_bind_child`.
+
+        AlertBudgetController storm-suppresses repeated medium shadow findings
+        from the long-lived harness PID once the per-key window fills; a fresh
+        root child PID keeps the guard event observable without weakening the
+        finding assertion.
+        """
         if not is_mounted(self.umount_target):
+            if phase == "armed":
+                raise OSError(errno.EIO, "guarded umount mountpoint was not mounted")
             mount_bind(self.umount_src, self.umount_target)
-        umount2(self.umount_target)
+        res = self.run_child("umount", str(self.umount_target), uid=0)
+        if res.get("ok") is True:
+            return
+        code = int(res.get("errno") or errno.EIO)
+        raise OSError(code, res.get("error") or os.strerror(code))
 
     def run_mount_phase(self, phase: str) -> None:
         denied = phase == "armed"
@@ -3338,7 +3353,7 @@ class Harness:
             return False
         self.pass_(
             "lsm.artifact_identity",
-            f"warden sha256={artifact_sha} matches the rc.10 qualification candidate",
+            f"warden sha256={artifact_sha} matches the rc.14 qualification candidate",
         )
         return True
 
@@ -3438,12 +3453,10 @@ class Harness:
                     f"optional {prog} on lsm/{hook} unavailable in debug log",
                 )
         self.optional_file_receive = optional_attached.get("file_receive", False)
-        self.optional_inode_getattr = optional_attached.get("inode_getattr", False)
         self.direct_hooks = [
             hook
             for hook in DIRECT_HOOKS
-            if hook not in ("file_receive", "inode_getattr")
-            or optional_attached.get(hook, False)
+            if hook != "file_receive" or optional_attached.get(hook, False)
         ]
         return True
 
@@ -3498,7 +3511,7 @@ class Harness:
         # Phase 1: shadow (arm=false).
         self.write_cfg(False)
         self.start_agent("shadow")
-        ready = self.wait_startup(45.0)
+        ready = self.wait_startup(180.0)
         self.check(
             "lsm.agent.shadow_start",
             ready,

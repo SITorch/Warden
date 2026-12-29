@@ -23,6 +23,18 @@ const DEFAULT_PER_KEY_PER_MIN: usize = 30;
 const DEFAULT_GLOBAL_PER_MIN: usize = 300;
 /// Maximum distinct `(uid, event_type)` High-priority partitions tracked in memory.
 const MAX_HIGH_PARTITIONS: usize = 512;
+/// R32-T2-03: Maximum distinct target buckets per `(pid, starttime, event_type)`
+/// so one noisy process cannot evict unrelated processes' rate-limit buckets.
+const MAX_TARGETS_PER_PROC_EVENT: usize = 32;
+
+fn fnv1a64(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
 
 /// Decision returned by [`AlertBudgetController::admit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,11 +46,26 @@ pub enum BudgetDecision {
     Suppress,
 }
 
+const MAX_OVERFLOW_SEEN_TARGETS: usize = 256;
+
 #[derive(Debug, Default)]
 struct KeyWindow {
     timestamps_ns: VecDeque<u64>,
     suppressed: u64,
     last_seen_ns: u64,
+    proc_scope: (u32, u64, &'static str),
+    /// R43-T2-03: Bounded distinct target-tag hashes seen in an overflow bucket
+    /// so the first Critical sighting of a brand-new target is never suppressed.
+    seen_overflow_targets: VecDeque<u64>,
+}
+
+fn fnv1a_64_str(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
 }
 
 /// Bounded per-key + global token-bucket alert storm controller.
@@ -60,6 +87,8 @@ pub struct AlertBudgetController {
     /// RASA-053: Per-`(uid, event_type)` partitioned 60s windows for unarmed
     /// `Severity::High` findings so one noisy UID/detector cannot starve others.
     high_partition_ts: HashMap<(u32, &'static str), VecDeque<u64>>,
+    /// R32-T2-03: Active bucket count per `(pid, starttime, event_type)`.
+    proc_bucket_counts: HashMap<(u32, u64, &'static str), usize>,
     total_suppressed: u64,
 }
 
@@ -78,6 +107,7 @@ impl AlertBudgetController {
             low_med_global_ts: VecDeque::new(),
             high_crit_global_ts: VecDeque::new(),
             high_partition_ts: HashMap::new(),
+            proc_bucket_counts: HashMap::new(),
             total_suppressed: 0,
         }
     }
@@ -160,21 +190,75 @@ impl AlertBudgetController {
         // W8-H12 / RC7-073: Separate enforcement-armed findings, distinct PID
         // lifetimes (`starttime`), and severity tiers (`severity`) so low-severity
         // noise or an earlier PID occupant can never starve High/Critical alerts.
-        let bucket_key = format!(
-            "{}|{}|{}|{}|{:?}|{}",
+        // R26-T3-08: Include normalized target (dest/path/filename) in bucket key so
+        // noisy activity against one target cannot suppress alerts on distinct targets.
+        let target_hint = finding
+            .detail
+            .get("dest")
+            .or_else(|| finding.detail.get("destination"))
+            .or_else(|| finding.detail.get("path"))
+            .or_else(|| finding.detail.get("filename"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        // R32-T2-03: Hash target_hint to a fixed 64-bit digest (preventing
+        // unbounded key growth) and cap distinct target buckets per
+        // `(pid, starttime, event_type)` so one noisy process cannot flush
+        // unrelated processes' rate-limit buckets.
+        let proc_scope = (
+            finding.process.pid,
+            finding.process.starttime.unwrap_or(0),
+            finding.event_type.as_str(),
+        );
+        let target_tag = if target_hint.is_empty() {
+            String::new()
+        } else {
+            format!("{:016x}", fnv1a64(target_hint))
+        };
+        let mut bucket_key = format!(
+            "{}|{}|{}|{}|{:?}|{}|{}",
             finding.event_type.as_str(),
             reason,
             finding.process.pid,
             finding.process.starttime.unwrap_or(0),
             finding.severity,
-            finding.wants_kill as u8
+            finding.wants_kill as u8,
+            target_tag
         );
+        let mut is_new_key = !self.keys.contains_key(&bucket_key);
+        let mut used_overflow = false;
+        if is_new_key
+            && !target_hint.is_empty()
+            && self
+                .proc_bucket_counts
+                .get(&proc_scope)
+                .copied()
+                .unwrap_or(0)
+                >= MAX_TARGETS_PER_PROC_EVENT
+        {
+            bucket_key = format!(
+                "{}|{}|{}|{}|{:?}|{}|overflow",
+                finding.event_type.as_str(),
+                reason,
+                finding.process.pid,
+                finding.process.starttime.unwrap_or(0),
+                finding.severity,
+                finding.wants_kill as u8
+            );
+            is_new_key = !self.keys.contains_key(&bucket_key);
+            used_overflow = true;
+        }
 
-        if !self.keys.contains_key(&bucket_key) && self.keys.len() >= MAX_BUDGET_KEYS {
+        if is_new_key && self.keys.len() >= MAX_BUDGET_KEYS {
             self.evict_stale(now_ns);
         }
 
-        let kw = self.keys.entry(bucket_key).or_default();
+        let kw = self.keys.entry(bucket_key).or_insert_with(|| {
+            *self.proc_bucket_counts.entry(proc_scope).or_insert(0) += 1;
+            KeyWindow {
+                proc_scope,
+                ..KeyWindow::default()
+            }
+        });
         kw.last_seen_ns = kw.last_seen_ns.max(now_ns);
         while let Some(&front) = kw.timestamps_ns.front() {
             if now_ns.saturating_sub(front) > BUDGET_WINDOW_NS {
@@ -186,7 +270,24 @@ impl AlertBudgetController {
 
         let is_kill_chain = finding.detail.get("kill_chain").is_some();
         let is_critical = finding.severity == Severity::Critical;
-        let is_first_critical = is_critical && kw.timestamps_ns.is_empty();
+        // R43-T2-03: In an overflow bucket, exempt the first Critical sighting
+        // of each distinct target digest so decoy floods cannot silence new targets.
+        let overflow_novel_critical = if is_critical && used_overflow && !target_tag.is_empty() {
+            let h = fnv1a_64_str(&target_tag);
+            if kw.seen_overflow_targets.contains(&h) {
+                false
+            } else {
+                if kw.seen_overflow_targets.len() >= MAX_OVERFLOW_SEEN_TARGETS {
+                    kw.seen_overflow_targets.pop_front();
+                }
+                kw.seen_overflow_targets.push_back(h);
+                true
+            }
+        } else {
+            false
+        };
+        let is_first_critical =
+            is_critical && (kw.timestamps_ns.is_empty() || overflow_novel_critical);
 
         let over_per_key = kw.timestamps_ns.len() >= self.per_key_limit;
         // WRD-26 + RASA-053: Never let a High flood starve Critical alerts, and
@@ -232,15 +333,23 @@ impl AlertBudgetController {
     fn evict_stale(&mut self, now_ns: u64) {
         self.keys
             .retain(|_, v| now_ns.saturating_sub(v.last_seen_ns) <= BUDGET_WINDOW_NS * 2);
+        // R26-T3-08: Amortize eviction (10% batch) instead of O(N) per-insert single-key scan.
         if self.keys.len() >= MAX_BUDGET_KEYS {
-            if let Some(oldest) = self
+            let target_evict = (MAX_BUDGET_KEYS / 10).max(1);
+            let mut by_age: Vec<(String, u64)> = self
                 .keys
                 .iter()
-                .min_by_key(|(_, v)| v.last_seen_ns)
-                .map(|(k, _)| k.clone())
-            {
-                self.keys.remove(&oldest);
+                .map(|(k, v)| (k.clone(), v.last_seen_ns))
+                .collect();
+            by_age.sort_by_key(|(_, ts)| *ts);
+            for (k, _) in by_age.into_iter().take(target_evict) {
+                self.keys.remove(&k);
             }
+        }
+        // R32-T2-03: Recompute per-process bucket counts after eviction.
+        self.proc_bucket_counts.clear();
+        for v in self.keys.values() {
+            *self.proc_bucket_counts.entry(v.proc_scope).or_insert(0) += 1;
         }
     }
 }
@@ -277,9 +386,15 @@ impl ExceptionRule {
         }
         if let Some(ref pfx) = self.exe_prefix {
             let trimmed = pfx.trim();
-            if trimmed.is_empty() {
+            if trimmed.is_empty() || pfx != trimmed {
                 return Err(format!(
-                    "exception rule {:?}: exe_prefix must not be empty",
+                    "exception rule {:?}: exe_prefix must not be empty or have leading/trailing whitespace",
+                    self.id
+                ));
+            }
+            if trimmed.contains('\0') {
+                return Err(format!(
+                    "exception rule {:?}: exe_prefix must not contain NUL bytes",
                     self.id
                 ));
             }
@@ -289,7 +404,14 @@ impl ExceptionRule {
                     self.id, trimmed
                 ));
             }
-            if trimmed.trim_end_matches('/').is_empty() {
+            if trimmed.split('/').any(|seg| seg == "..") {
+                return Err(format!(
+                    "exception rule {:?}: exe_prefix {:?} must not contain '..' traversal segments",
+                    self.id, trimmed
+                ));
+            }
+            let canon = crate::detect::canonicalize_lexical_path(trimmed);
+            if canon.trim_end_matches('/').is_empty() {
                 return Err(format!(
                     "exception rule {:?}: exe_prefix {:?} is a root wildcard and would suppress findings host-wide",
                     self.id, trimmed
@@ -298,36 +420,34 @@ impl ExceptionRule {
         }
         if let Some(ref cg) = self.cgroup_contains {
             let trimmed = cg.trim();
-            if trimmed.is_empty() || trimmed == "/" {
+            if trimmed.is_empty() || cg != trimmed || trimmed == "/" || trimmed.contains('\0') {
                 return Err(format!(
-                    "exception rule {:?}: cgroup_contains {:?} must not be empty or root wildcard",
+                    "exception rule {:?}: cgroup_contains {:?} must not be empty, padded, NUL, or root wildcard",
                     self.id, trimmed
                 ));
             }
         }
         if let Some(ref c) = self.comm {
-            if c.trim().is_empty() {
+            if c.trim().is_empty() || c != c.trim() || c.contains('\0') {
                 return Err(format!(
-                    "exception rule {:?}: comm must not be empty",
+                    "exception rule {:?}: comm must not be empty, padded, or contain NUL bytes",
                     self.id
                 ));
             }
         }
         if let Some(ref r) = self.reason {
-            if r.trim().is_empty() {
+            if r.trim().is_empty() || r != r.trim() || r.contains('\0') {
                 return Err(format!(
-                    "exception rule {:?}: reason must not be empty",
+                    "exception rule {:?}: reason must not be empty, padded, or contain NUL bytes",
                     self.id
                 ));
             }
         }
-        if self.exe_prefix.is_none()
-            && self.cgroup_contains.is_none()
-            && self.comm.is_none()
-            && self.reason.is_none()
-        {
+        // R21-T3-04: Reject `reason`-only exception rules (require at least one
+        // actor-scoping predicate so a finding reason alone cannot globally silence alerts).
+        if self.exe_prefix.is_none() && self.cgroup_contains.is_none() && self.comm.is_none() {
             return Err(format!(
-                "exception rule {:?}: must specify at least one predicate (exe_prefix, cgroup_contains, comm, or reason)",
+                "exception rule {:?}: must specify at least one actor predicate (exe_prefix, cgroup_contains, or comm)",
                 self.id
             ));
         }
@@ -384,13 +504,10 @@ impl ExceptionEngine {
         {
             return None;
         }
-        // RC7-089: Fileless / deleted executables can never be exempted by any rule.
-        if finding
-            .process
-            .exe
-            .as_deref()
-            .is_some_and(|e| e.ends_with(" (deleted)"))
-        {
+        // RC7-089 / R26-T3-05: Fileless (`memfd:`) or deleted executables can never be exempted.
+        if finding.process.exe.as_deref().is_some_and(|e| {
+            e.ends_with(" (deleted)") || e.starts_with("/memfd:") || e.starts_with("memfd:")
+        }) {
             return None;
         }
         let reason = finding
@@ -451,7 +568,9 @@ const WEB_ROOT_PREFIXES: &[&str] = &[
     "/var/www/",
     "/srv/www/",
     "/usr/share/nginx/html/",
-    "/var/lib/tomcat",
+    "/var/lib/tomcat/",
+    "/var/lib/tomcat9/",
+    "/var/lib/tomcat10/",
     "/opt/tomcat/webapps/",
     "/var/www/html/",
 ];
@@ -484,7 +603,8 @@ pub fn analyze_web_enterprise_threat(path: &str, actor_comm: &str) -> Option<Web
     if path.is_empty() {
         return None;
     }
-    let p_l = path.to_ascii_lowercase();
+    // R21-T3-05: Canonicalize lexical `//`, `/./`, and `/../` before prefix matching.
+    let p_l = crate::detect::canonicalize_lexical_path(path).to_ascii_lowercase();
 
     // 1. Web-shell creation/rename inside a web root
     let in_web_root = WEB_ROOT_PREFIXES.iter().any(|pfx| p_l.starts_with(pfx));
@@ -630,5 +750,48 @@ mod tests {
             .expect("shell modifying nginx config must flag");
         assert_eq!(cfg.indicator, "web_proxy_config_tamper");
         assert_eq!(cfg.mitre_technique, "T1505.004");
+    }
+
+    #[test]
+    fn wave5_exception_rule_rejects_traversal_and_nul() {
+        let bad_traversal = ExceptionRule {
+            id: "EXC-BAD-1".to_string(),
+            exe_prefix: Some("/usr/bin/../tmp/evil".to_string()),
+            cgroup_contains: None,
+            comm: None,
+            reason: None,
+            expires_epoch_secs: None,
+        };
+        assert!(bad_traversal.validate().is_err());
+
+        let bad_root = ExceptionRule {
+            id: "EXC-BAD-2".to_string(),
+            exe_prefix: Some("/usr/..".to_string()),
+            cgroup_contains: None,
+            comm: None,
+            reason: None,
+            expires_epoch_secs: None,
+        };
+        assert!(bad_root.validate().is_err());
+
+        let bad_nul = ExceptionRule {
+            id: "EXC-BAD-3".to_string(),
+            exe_prefix: Some("/usr/bin/app\0evil".to_string()),
+            cgroup_contains: None,
+            comm: None,
+            reason: None,
+            expires_epoch_secs: None,
+        };
+        assert!(bad_nul.validate().is_err());
+
+        let bad_cg_nul = ExceptionRule {
+            id: "EXC-BAD-4".to_string(),
+            exe_prefix: None,
+            cgroup_contains: Some("app.service\0".to_string()),
+            comm: None,
+            reason: None,
+            expires_epoch_secs: None,
+        };
+        assert!(bad_cg_nul.validate().is_err());
     }
 }

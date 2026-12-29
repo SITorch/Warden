@@ -24,15 +24,16 @@ use aya::programs::{
 use aya::{Btf, Ebpf, EbpfLoader};
 
 use crate::xdp::{
-    attach_xdp_interface, build_allow_sets, CidrNet, XdpAllowState, XdpAttachKind,
-    XdpAttachModePref, XdpMode, XdpPolicyCfg, XdpShunState, XdpShunVal, XdpStats, CFG_XDP_MODE,
-    CFG_XDP_SYNPROXY_ARM,
+    attach_xdp_interface, build_allow_sets, CidrNet, MirroredXdpShunV4, MirroredXdpShunV6,
+    XdpAllowState, XdpAttachKind, XdpAttachModePref, XdpMode, XdpPolicyCfg, XdpShunState,
+    XdpShunV4HashKey, XdpShunV6HashKey, XdpShunVal, XdpStats, CFG_XDP_MODE, CFG_XDP_SYNPROXY_ARM,
 };
 
 use crate::egress::{
     apply_egress_reload_with_stats as apply_egress_reload_facts, EgressCidrRule, EgressDeny,
     EgressHook, EgressHooks, EgressKey, EgressLpmV4Map, EgressLpmV6Map, EgressReloadReport,
-    EgressReloadTransition, EgressRule, EgressRuntime, EgressStats, LpmRule, LpmV4Data, LpmV6Data,
+    EgressReloadTransition, EgressRule, EgressRuntime, EgressStats, LpmRule, LpmV4Data,
+    LpmV4HashKey, LpmV6Data, LpmV6HashKey, MirroredEgressLpmV4, MirroredEgressLpmV6,
     CFG_EGRESS_ARM, CFG_EGRESS_PKT_ARM, EGRESS_PKT_PROGRAM_NAME, EGRESS_POLICY_MAX,
 };
 use crate::guard::{GuardPolicy, InodeKey};
@@ -138,6 +139,7 @@ pub struct Loaded {
     /// Stale keys already reported as retained overmount evidence, so the tamper
     /// log fires once per retained key rather than every refresh tick.
     overmount_retained_keys: BTreeSet<(u64, u64)>,
+    last_guarded_inodes_overflow: usize,
     /// W8-HI-01: kernel-confirmed values of the non-arm runtime_cfg gates, updated
     /// only after a successful map write. The periodic tamper check compares the
     /// live kernel slots against these applied values (never against a stdout of
@@ -173,8 +175,8 @@ pub struct Loaded {
     /// reader can always report its true generation and readiness.
     egress_policy: HashMap<MapData, EgressKey, EgressRule>,
     /// Phase 1 V3 LPM_TRIE maps for multi-cgroup CIDR + TTL egress policy.
-    egress_lpm_v4: LpmTrie<MapData, LpmV4Data, LpmRule>,
-    egress_lpm_v6: LpmTrie<MapData, LpmV6Data, LpmRule>,
+    egress_lpm_v4: MirroredEgressLpmV4,
+    egress_lpm_v6: MirroredEgressLpmV6,
     /// Kernel counters that distinguish "no rule matched" from "shadow" from
     /// "armed rule denied" (both socket-addr and cgroup_skb packet cutoff).
     egress_stats: Array<MapData, u64>,
@@ -192,8 +194,8 @@ pub struct Loaded {
     xdp_policy_cfg: Array<MapData, XdpPolicyCfg>,
     xdp_allow_v4: LpmTrie<MapData, [u8; 4], u32>,
     xdp_allow_v6: LpmTrie<MapData, [u8; 16], u32>,
-    xdp_shun_v4: LpmTrie<MapData, [u8; 4], XdpShunVal>,
-    xdp_shun_v6: LpmTrie<MapData, [u8; 16], XdpShunVal>,
+    xdp_shun_v4: MirroredXdpShunV4,
+    xdp_shun_v6: MirroredXdpShunV6,
     xdp_stats: PerCpuArray<MapData, u64>,
     pub xdp_allow_state: XdpAllowState,
     pub xdp_shun_state: XdpShunState,
@@ -221,6 +223,9 @@ pub struct Loaded {
     /// Connection to the broker that owns the loaded programs/links. Dropping
     /// it closes the socket, which makes the broker drop its handles and detach.
     _broker_conn: Option<OwnedFd>,
+    /// R14-H-01 / H-04: Verified root-PID-namespace `CFG_AGENT_TGID` written at
+    /// load/attach time (never zero after a successful attach).
+    expected_agent_tgid: u32,
 }
 
 /// runtime_cfg slot indices — must match `enum warden_cfg_slot` in warden.h.
@@ -244,6 +249,65 @@ pub const CFG_NET_VOLUME_EMIT: u32 = 12;
 pub const CFG_CRED_STATE_EMIT: u32 = 14;
 pub const CFG_CRED_ATTEMPT_EMIT: u32 = 15;
 pub const CFG_AGENT_TGID: u32 = 20;
+
+/// Link target of the initial PID namespace (`/proc/self/ns/pid` on an
+/// ordinary host or init namespace).
+pub(crate) const INIT_PID_NAMESPACE_LINK: &str = "pid:[4026531836]";
+
+/// Extract the TGID in the root/initial PID namespace (the value the kernel's
+/// `bpf_get_current_pid_tgid() >> 32` reports) from `/proc/self/status`.
+///
+/// `NStgid:` only exposes namespaces at or below the PID namespace that mounted
+/// the procfs superblock. Inside a standard container with a private `/proc`,
+/// the line has a single field: the container-local TGID, which is NOT the
+/// host/root TGID and must never be published as `CFG_AGENT_TGID`.
+///
+/// Therefore:
+/// - Inside the init PID namespace (`in_init_pid_ns`), `process_id` is the
+///   kernel-visible TGID.
+/// - Outside it, the leftmost `NStgid:` field is accepted only when
+///   `procfs_in_init_pid_ns` proves the procfs superblock was mounted in the
+///   init PID namespace, there are at least two fields (an ancestor plus this
+///   namespace), the leftmost field is nonzero, and the rightmost field is
+///   this process's own TGID.
+/// - Anything else is a fatal attach error: Warden refuses to guess a host TGID
+///   rather than mis-protecting an unrelated host PID while leaving itself
+///   unprotected.
+pub(crate) fn root_pid_namespace_tgid_from_status(
+    status: &str,
+    process_id: u32,
+    in_init_pid_ns: bool,
+    procfs_in_init_pid_ns: bool,
+) -> anyhow::Result<u32> {
+    if process_id == 0 {
+        anyhow::bail!("cannot resolve root PID namespace TGID: local process id is zero");
+    }
+    if in_init_pid_ns {
+        return Ok(process_id);
+    }
+    let fields: Vec<&str> = status
+        .lines()
+        .find_map(|line| line.strip_prefix("NStgid:"))
+        .map(|rest| rest.split_whitespace().collect())
+        .unwrap_or_default();
+    let parsed: Option<Vec<u32>> = fields.iter().map(|raw| raw.parse::<u32>().ok()).collect();
+    if procfs_in_init_pid_ns {
+        if let Some(ids) = parsed {
+            if ids.len() >= 2
+                && ids.first().copied().is_some_and(|tgid| tgid != 0)
+                && ids.last().copied() == Some(process_id)
+            {
+                return Ok(ids[0]);
+            }
+        }
+    }
+    anyhow::bail!(
+        "cannot resolve root PID namespace TGID from /proc/self/status NStgid \
+         outside the init PID namespace (process id {process_id}); private procfs \
+         NStgid is namespace-local and is never accepted as the host TGID; \
+         refusing to leave CFG_AGENT_TGID unset"
+    )
+}
 pub const CFG_CONTAINMENT_ARM: u32 = crate::egress::CFG_CONTAINMENT_ARM;
 
 /// Cgroups the kernel's volume map can track — must match `WARDEN_NET_VOLUME_MAX`
@@ -315,6 +379,11 @@ fn bpf_inode_storage_update_pod<T>(
         )
     };
     if rc == 0 {
+        // R30-T1-03: Trigger lsm/inode_getattr on the open fd so guard_inode()
+        // immediately mirrors the kernel's (i_sb->s_dev, i_ino) into guard_kdev_map
+        // for Btrfs subvolume / OverlayFS FICLONE & FIDEDUPERANGE enforcement.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let _ = unsafe { libc::fstat(target_fd, &mut st) };
         Ok(())
     } else {
         Err(std::io::Error::last_os_error())
@@ -367,6 +436,7 @@ fn bpf_inode_storage_delete_fd(
 /// any of these when enforcement is armed marks enforcement DEGRADED rather than
 /// silently reporting full readiness.
 pub const CRITICAL_ADDITIVE_LSM_PROGRAMS: &[(&str, &str)] = &[
+    ("warden_guard_inode_getattr", "inode_getattr"),
     ("warden_guard_inode_rmdir", "inode_rmdir"),
     ("warden_guard_inode_link", "inode_link"),
     ("warden_guard_bprm_check", "bprm_check_security"),
@@ -391,10 +461,7 @@ pub const CRITICAL_ADDITIVE_LSM_PROGRAMS: &[(&str, &str)] = &[
 ];
 
 /// Truly optional observe-only additive LSM hooks.
-pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[
-    ("warden_on_file_receive", "file_receive"),
-    ("warden_guard_inode_getattr", "inode_getattr"),
-];
+pub const OPTIONAL_LSM_PROGRAMS: &[(&str, &str)] = &[("warden_on_file_receive", "file_receive")];
 
 /// Per-hook lifecycle state. An earlier implementation attached these seven
 /// programs in sequence and flipped one boolean only after all of them succeeded;
@@ -764,6 +831,11 @@ fn stale_guard_keys_to_retain(
 }
 
 impl Loaded {
+    /// R14-H-01 / H-04: Verified root-PID-namespace `CFG_AGENT_TGID` captured
+    /// at load/attach time (never zero after a successful attach).
+    pub fn expected_agent_tgid(&self) -> u32 {
+        self.expected_agent_tgid
+    }
     /// Compare the CURRENT kernel inventory against the one captured at attach.
     /// Read-only: no reattachment, no repair, no state change. Programs, links,
     /// link→program identity and object-manifest map shapes are separate
@@ -772,6 +844,11 @@ impl Loaded {
     /// WRD-22: Whether `warden_on_exit` attached cleanly to reap per-thread stash maps.
     pub fn on_exit_attached(&self) -> bool {
         self.on_exit_attached
+    }
+
+    /// R27-T3-04: Number of guarded_inodes entries dropped on the most recent sync due to map capacity.
+    pub fn last_guarded_inodes_overflow(&self) -> usize {
+        self.last_guarded_inodes_overflow
     }
 
     /// WRD-22: Userspace fallback reaper for `connect_pending`, `accept_pending`, and
@@ -790,9 +867,15 @@ impl Loaded {
                 // so exited non-leader threads are reaped even while the leader TGID lives.
                 let tgid = (pid_tgid >> 32) as u32;
                 let tid = (pid_tgid & 0xffff_ffff) as u32;
+                // R31-T3-02: Use symlink_metadata and treat ONLY ErrorKind::NotFound
+                // as exited so EACCES/EPERM under hidepid=2 or brokered mode never
+                // prematurely deletes live cross-UID stash entries.
                 tgid == 0
                     || tid == 0
-                    || !std::path::Path::new(&format!("/proc/{tgid}/task/{tid}")).exists()
+                    || matches!(
+                        std::fs::symlink_metadata(format!("/proc/{tgid}/task/{tid}")),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+                    )
             })
             .collect();
         let mut reaped = 0usize;

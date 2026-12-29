@@ -1,0 +1,8 @@
+artifact=target/release/warden
+sha256=8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
+size=11553136
+expected_version=warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)
+expected_object_sha256=78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90
+object_size=2190632
+object_fnv1a=7cc7028511f5bce3
+source_digest=140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867

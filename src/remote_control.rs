@@ -35,6 +35,14 @@ const PROTECTED_QUARANTINE_PREFIXES: &[&str] = &[
     "/usr/sbin",
     "/lib",
     "/lib64",
+    "/usr/lib",
+    "/usr/libexec",
+    "/usr/local",
+    "/var/lib/dpkg",
+    "/var/lib/rpm",
+    "/etc/apparmor",
+    "/etc/apparmor.d",
+    "/etc/selinux",
     "/boot",
     "/proc",
     "/sys",
@@ -166,6 +174,7 @@ pub fn execute_kill_process(
         other => return (false, format!("unsupported signal {other:?}")),
     };
     let ancestors = self_ancestor_pids();
+    // R37-T1-01: Require starttime anchor on remote kill actions.
     let (action, detail) = signal_pid_anchored_with_broker(
         pid,
         start_time,
@@ -173,7 +182,7 @@ pub fn execute_kill_process(
         protected,
         protect_cfg,
         &ancestors,
-        false,
+        true,
         priv_broker,
     );
     let ok = matches!(action, Action::Killed | Action::Frozen);
@@ -682,13 +691,37 @@ struct QuarantineMetadata {
 /// returning `(parent_dir_fd, leaf_name, regular_file)` so callers can atomically
 /// stage the opened inode with a directory-anchored `renameat2`.
 fn open_regular_nofollow_components(abs_path: &Path) -> Result<(File, String, File)> {
-    let comps: Vec<&std::ffi::OsStr> = abs_path
-        .components()
-        .filter_map(|c| match c {
-            Component::Normal(s) => Some(s),
-            _ => None,
-        })
-        .collect();
+    if !abs_path.is_absolute() {
+        bail!(
+            "quarantine_file path must be absolute: {}",
+            abs_path.display()
+        );
+    }
+    let mut comps: Vec<&std::ffi::OsStr> = Vec::new();
+    for c in abs_path.components() {
+        match c {
+            Component::RootDir => {}
+            Component::Normal(s) => comps.push(s),
+            Component::CurDir => {
+                bail!(
+                    "quarantine_file path must not contain '.' components: {}",
+                    abs_path.display()
+                );
+            }
+            Component::ParentDir => {
+                bail!(
+                    "quarantine_file path must not contain '..' components: {}",
+                    abs_path.display()
+                );
+            }
+            Component::Prefix(_) => {
+                bail!(
+                    "quarantine_file path has an unsupported prefix: {}",
+                    abs_path.display()
+                );
+            }
+        }
+    }
     if comps.is_empty() {
         bail!("quarantine_file cannot target root directory");
     }
@@ -846,6 +879,12 @@ fn execute_quarantine_file_inner(
     if normalized.starts_with(quarantine_dir) {
         bail!("file is already inside quarantine directory");
     }
+    // R36-T3-03: Refuse quarantining the running warden binary itself.
+    if let Ok(self_exe) = std::env::current_exe() {
+        if normalized == self_exe {
+            bail!("quarantine_file refuses running warden binary {norm_str}");
+        }
+    }
 
     // RASA-007: Walk ALL path components with O_NOFOLLOW so parent symlinks like
     // `/tmp/sym/etc/shadow` cannot bypass PROTECTED_QUARANTINE_PREFIXES, and read
@@ -876,20 +915,21 @@ fn execute_quarantine_file_inner(
     if !meta.file_type().is_file() {
         bail!("refusing to quarantine non-regular file {trimmed}");
     }
+    // R28-T2-04: Refuse multi-hardlinked files so quarantining a hardlink cannot
+    // tamper with or unlink a protected system file sharing the same inode.
+    if meta.nlink() > 1 {
+        bail!(
+            "refusing to quarantine hardlinked file {trimmed} (nlink={})",
+            meta.nlink()
+        );
+    }
     let size = meta.len();
     if size > MAX_QUARANTINE_BYTES as u64 {
         bail!("refusing to quarantine file > 64 MiB ({size} bytes)");
     }
 
-    let mut content = Vec::with_capacity(size.min(1024 * 1024) as usize);
-    src.take((MAX_QUARANTINE_BYTES + 1) as u64)
-        .read_to_end(&mut content)?;
-    if content.len() > MAX_QUARANTINE_BYTES {
-        bail!("refusing to quarantine file that grew beyond 64 MiB while reading");
-    }
     let src_dev = meta.dev();
     let src_ino = meta.ino();
-    let digest = hex_lower(&sha256(&content));
 
     static QUARANTINE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let ts = SystemTime::now()
@@ -898,12 +938,85 @@ fn execute_quarantine_file_inner(
         .unwrap_or(0);
     let seq = seq_override
         .unwrap_or_else(|| QUARANTINE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    let q_name = format!("{}_{}_{:04}_{}", ts, std::process::id(), seq, &digest[..16]);
-    let payload_dest = quarantine_dir.join(format!("{q_name}.bin"));
-    let meta_dest = quarantine_dir.join(format!("{q_name}.meta.json"));
 
-    ensure_secure_parent_dir(&payload_dest, TrustPolicy::spool())?;
+    // R28-T2-05: Stream copy + incremental SHA-256 in 64 KiB chunks into an
+    // O_NOFOLLOW temp file inside quarantine_dir instead of buffering up to 64 MiB on heap.
+    let tmp_payload_name = format!(".qtmp_{}_{}_{}.bin", ts, std::process::id(), seq);
+    let tmp_payload = quarantine_dir.join(&tmp_payload_name);
+    let q_dir_fd = ensure_secure_parent_dir(&tmp_payload, TrustPolicy::spool())?;
     let _ = fs::set_permissions(quarantine_dir, fs::Permissions::from_mode(0o700));
+    struct TempPayloadGuard(Option<PathBuf>);
+    impl Drop for TempPayloadGuard {
+        fn drop(&mut self) {
+            if let Some(p) = self.0.take() {
+                let _ = fs::remove_file(p);
+            }
+        }
+    }
+    let mut tmp_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&tmp_payload)
+        .with_context(|| {
+            format!(
+                "creating temporary quarantine file {}",
+                tmp_payload.display()
+            )
+        })?;
+    // R32-T1-02: Ensure `.qtmp_*.bin` is always unlinked on any early error path
+    // (including staging/fstatat/inode-mismatch failures) and disarmed only after rename.
+    let mut tmp_payload_guard = TempPayloadGuard(Some(tmp_payload.clone()));
+    let mut hasher = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buf = [0u8; 64 * 1024];
+    let mut total_bytes: usize = 0;
+    let mut src_reader = src;
+    loop {
+        let n = match src_reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                drop(tmp_file);
+                let _ = fs::remove_file(&tmp_payload);
+                return Err(e).with_context(|| format!("reading {trimmed} for quarantine"));
+            }
+        };
+        total_bytes = total_bytes.saturating_add(n);
+        if total_bytes > MAX_QUARANTINE_BYTES {
+            drop(tmp_file);
+            let _ = fs::remove_file(&tmp_payload);
+            bail!("refusing to quarantine file that grew beyond 64 MiB while reading");
+        }
+        hasher.update(&buf[..n]);
+        if let Err(e) = std::io::Write::write_all(&mut tmp_file, &buf[..n]) {
+            drop(tmp_file);
+            let _ = fs::remove_file(&tmp_payload);
+            return Err(e)
+                .with_context(|| format!("writing quarantine temp payload for {trimmed}"));
+        }
+    }
+    if let Err(e) = tmp_file.sync_all() {
+        drop(tmp_file);
+        let _ = fs::remove_file(&tmp_payload);
+        return Err(e).with_context(|| format!("syncing quarantine temp payload for {trimmed}"));
+    }
+    let digest_val = hasher.finish();
+    let digest = hex_lower(digest_val.as_ref());
+    let q_name = format!("{}_{}_{:04}_{}", ts, std::process::id(), seq, &digest[..16]);
+    let payload_dest_name = format!("{q_name}.bin");
+    let payload_dest = quarantine_dir.join(&payload_dest_name);
+    let meta_dest = quarantine_dir.join(format!("{q_name}.meta.json"));
+    // R36-T3-05: Lock down temp payload to 0o000 via fchmod BEFORE closing and publishing.
+    if unsafe { libc::fchmod(tmp_file.as_raw_fd(), 0o000) } != 0 {
+        let e = std::io::Error::last_os_error();
+        drop(tmp_file);
+        let _ = fs::remove_file(&tmp_payload);
+        return Err(e)
+            .with_context(|| format!("fchmod 0000 quarantine temp payload for {trimmed}"));
+    }
+    drop(tmp_file);
 
     // Atomically move the leaf out of its original name with RENAME_NOREPLACE,
     // then verify the staged inode is exactly the descriptor we read/hashed.
@@ -961,8 +1074,9 @@ fn execute_quarantine_file_inner(
         ));
     }
 
-    // Write quarantine copy 0600 -> chmod 0000 -> unlink staged original.
-    if let Err(e) = crate::blind_spots::atomic_write_0600_nofollow_strict(&payload_dest, &content) {
+    // R36-T3-05: Publish already-0000 temp payload exclusively via RENAME_NOREPLACE inside q_dir_fd.
+    if let Err(e) = rename_no_replace_in_dir(&q_dir_fd, &tmp_payload_name, &payload_dest_name) {
+        let _ = fs::remove_file(&tmp_payload);
         return Err(abort_quarantine(
             &parent_dir,
             &staged_name,
@@ -970,9 +1084,10 @@ fn execute_quarantine_file_inner(
             trimmed,
             &payload_dest,
             &meta_dest,
-            anyhow::anyhow!("writing quarantine payload: {e}"),
+            anyhow::anyhow!("finalizing quarantine payload: {e}"),
         ));
     }
+    tmp_payload_guard.0 = None;
     if let Err(e) = fs::set_permissions(&payload_dest, fs::Permissions::from_mode(0o000)) {
         return Err(abort_quarantine(
             &parent_dir,
@@ -988,7 +1103,7 @@ fn execute_quarantine_file_inner(
     let meta_doc = QuarantineMetadata {
         original_path: trimmed.to_string(),
         sha256: digest.clone(),
-        size_bytes: content.len() as u64,
+        size_bytes: total_bytes as u64,
         mode: meta.mode(),
         uid: meta.uid(),
         gid: meta.gid(),
@@ -1038,7 +1153,7 @@ fn execute_quarantine_file_inner(
     Ok(format!(
         "quarantined {trimmed} -> {} (sha256={digest}, bytes={})",
         payload_dest.display(),
-        content.len()
+        total_bytes
     ))
 }
 
@@ -1243,6 +1358,39 @@ mod tests {
             .unwrap(),
             "system.slice/evil.service"
         );
+    }
+
+    #[test]
+    fn l4_04_open_regular_nofollow_components_rejects_dot_parent_and_relative() {
+        assert!(open_regular_nofollow_components(Path::new("relative/file")).is_err());
+        assert!(open_regular_nofollow_components(Path::new("./file")).is_err());
+        let err = open_regular_nofollow_components(Path::new("/tmp/../etc/passwd"))
+            .expect_err("'..' must be rejected, not silently skipped");
+        assert!(err.to_string().contains(".."), "{err}");
+        let err = open_regular_nofollow_components(Path::new("/"))
+            .expect_err("root directory must be rejected");
+        assert!(err.to_string().contains("root directory"), "{err}");
+
+        let dir = std::env::temp_dir().join(format!(
+            "warden_open_nofollow_test_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let file = dir.join("payload.bin");
+        fs::write(&file, b"payload").unwrap();
+        let (_parent, leaf, mut opened) =
+            open_regular_nofollow_components(&file).expect("regular absolute path opens");
+        assert_eq!(leaf, "payload.bin");
+        let mut buf = String::new();
+        use std::io::Read as _;
+        opened.read_to_string(&mut buf).unwrap();
+        assert_eq!(buf, "payload");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

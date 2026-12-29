@@ -7,7 +7,209 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.10`.
+No changes are queued after `0.1.0-rc.14`.
+
+## [0.1.0-rc.14] — 2026-12-29
+
+Unpublished, untagged, and unqualified `0.1.0-rc.14` source candidate; no
+rc.14 tag, package, published artifact or qualification record is claimed.
+The candidate embeds the rebuilt BPF object (2,190,632 bytes, SHA-256
+`78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a
+`7cc7028511f5bce3`, source digest
+`140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867`; 84
+program sections / 90 program symbols / 75 logical programs). An unpublished,
+unqualified portable candidate binary (`target/release/warden`, 11,553,136
+bytes, SHA-256
+`8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`, built
+with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`,
+dynamically linked only to `libc` and `libm`; no `libgcc_s`,
+`libssl`/`libcrypto` linkage) reports
+`warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`.
+
+### Added
+
+- Out-of-process plugin system (`src/plugins/`): signed/validated manifest
+  parsing, bounded length-prefixed JSON protocol, host-side supervisor and
+  process isolation, host capability handling, example Python/Go plugins, and
+  the `warden-webhook-notifier` reference plugin.
+- Installer hardening across the root `install.sh` bootstrap and
+  `packaging/tarball/install.sh` around file handling, privilege boundaries,
+  and configuration validation.
+
+### Fixed
+
+- Linux 5.14/5.15 and 6.8 verifier compatibility for guarded-file programs:
+  restored the `guard_fd_inode` sequence-liveness sentinel and
+  `WARDEN_ACCESS_NO_EMIT` guard, kept `warden_guard_file_ioctl` loadable on
+  both kernel families, and flattened the nested `warden_netlink_msg_has_xdp`
+  bounded walk into a single bounded loop while preserving fail-closed
+  semantics.
+- `privileged.xdp_cgroup` verifier budget fix: `warden_egress_pkt` now writes
+  the parsed packet tuple into a per-CPU array scratch map
+  (`egress_pkt_scratch`) and the noinline observe/exact/LPM phases reload it,
+  giving the verifier one canonical state before the LPM walk instead of one
+  per parse branch; existing map names and key layouts are unchanged.
+
+### Verification
+
+The earlier fresh five-kernel guest matrix was executed on the since-superseded
+rc.14 artifact `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`
+and object `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`
+in disposable VMs on 2026-12-29 and failed overall: 3 PASS / 2 FAIL (1,258
+PASS / 2 FAIL / 0 BLOCKED). Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed
+252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0 each solely on
+`privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading `warden_egress_pkt`,
+verifier `ENOSPC`/`StorageFull`). That raw record is preserved under
+`evidence/rc14-kernel-matrix/` and does not transfer to the rebuilt object.
+
+Focused validation on the rebuilt artifact/object in fresh disposable VMs
+(deleted after the run) passed `xdp_cgroup_privileged` and
+`preopened_fd_guard` (1 passed / 0 failed each) on Debian 13
+(`6.12.122+deb13-amd64`) and Rocky Linux 9.9
+(`5.14.0-741.38.1.el9_9.x86_64`); evidence
+`evidence/rc14-verifier-fix-validation/`. The full five-kernel guest matrix
+was then executed on the rebuilt artifact/object in five fresh disposable VMs
+(all deleted after the run; no protected VM touched) and passed all five rows:
+Debian 12 (`6.1.0-59-amd64`), Debian 13 (`6.12.122+deb13-amd64`), Rocky Linux
+9.9 (`5.14.0-741.38.1.el9_9.x86_64`), Ubuntu 22.04 (`5.15.0-217-generic`) and
+Ubuntu 24.04 (`6.8.0-163-generic`), each 252 PASS / 0 FAIL / 0 BLOCKED (row 18,
+egress 14, inode_guard 16, kill_responder 9, lsm_hook 195 PASS + 1 explicit
+`NOT_RUN` containment-armed line; all harness rc=0), total 1,260 PASS / 0 FAIL
+/ 0 BLOCKED; evidence `evidence/rc14-kernel-matrix-rebuilt/`. Standalone
+exhaustive egress and kill-responder edge matrices, bare-host row, clean-host
+row, campaign Phases 1–4, live production delivery, E-09 forced insert refusal,
+official Phase 4 adjudication, 24 h soak and 24 h real-environment measurement
+remain `NOT_RUN` on the rebuilt artifact/object. Historical rc.13 and earlier
+evidence applies only to its own artifact/object and does not transfer.
+Production remains `NOT QUALIFIED`.
+
+## [0.1.0-rc.13] — 2026-12-28
+
+Unpublished, untagged, and unqualified `0.1.0-rc.13` source candidate; no
+rc.13 tag, package, published artifact or qualification record is claimed.
+The candidate embeds the unchanged BPF object (2,239,312 bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`, source digest
+`1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`; 84
+program sections / 90 program symbols / 75 logical programs). An unpublished,
+unqualified portable candidate binary (`target/release/warden`, 11,535,288
+bytes, SHA-256
+`3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a`, built
+with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`,
+dynamically linked only to `libc` and `libm`; no `libgcc_s`,
+`libssl`/`libcrypto` linkage) reports
+`warden 0.1.0-rc.13 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
+
+### Added
+
+- Root easy-installer/bootstrap `install.sh`: explicit Linux/x86_64, glibc
+  >= 2.34, kernel >= 5.14, BTF, cgroup v2, systemd, tools, disk, existing
+  installation, SELinux and AppArmor prerequisite checks with read-only
+  `--dry-run`/`--check-only`; interactive prompts read `/dev/tty` (never the
+  `curl | bash` script stream) with safe defaults (`balanced`, `observe`,
+  bridge off, heartbeat off, service not enabled or started).
+- Non-interactive installer flags for profiles, mode, validated custom
+  configuration, optional WardenCloud bridge and dead-man's-switch heartbeat
+  (http private/loopback edge or https with mTLS certificate/key paths),
+  secret files or environment fallbacks that are never printed or inherited by
+  payload helpers, `--enable-service`/`--start-service` only on explicit
+  request, `--prefix`, and atomic `--rollback-config`/`--restore-config`.
+- Pinned tarball SHA-256 verification before extraction, archive path/symlink
+  checks, and payload `--verify-only` delegation before any privileged write.
+- Hardened portable tarball `install.sh`: supplied-config strict validation
+  with the verified payload binary, same-directory atomic config/sample/backup
+  writes, verified backups and rollback instruction for explicit
+  `--replace-config`, post-install config validation with restore/cleanup on
+  failure, symlink-target refusal, and `--test-mode` path overrides restricted
+  under `/tmp`.
+
+### Changed
+
+- The tarball installer keeps an existing `/etc/warden/warden.toml` by
+  default (writing the generated policy to `warden.toml.sample`), still
+  never enables or starts the service, and uninstall continues to remove the
+  broker-ids environment file while keeping policy and state.
+
+### Verification
+
+No Release Candidate 13 privileged qualification row has been executed on
+this artifact/object: kernel compatibility matrix, broker/privileged tests,
+live-connectivity and 24 h soak are `NOT_RUN`. Historical rc.10 evidence and
+the completed rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% against the
+unchanged ≤25% bound) apply only to the rc.10 artifact/object and do not
+transfer. Production remains `NOT QUALIFIED`.
+
+## [0.1.0-rc.12] — 2026-12-28
+
+Unpublished, untagged, and unqualified `0.1.0-rc.12` source candidate; no
+rc.12 tag, package, published artifact or qualification record is claimed.
+The candidate embeds the unchanged BPF object (2,239,312 bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`, source digest
+`1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`; 84
+program sections / 90 program symbols / 75 logical programs). An unpublished,
+unqualified portable candidate binary (`target/release/warden`, 11,535,288
+bytes, SHA-256
+`c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b`, built
+with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`,
+dynamically linked only to `libc` and `libm`; no `libgcc_s`,
+`libssl`/`libcrypto` linkage) reports
+`warden 0.1.0-rc.12 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
+
+### Fixed
+
+- `ProcessIdentityEngine` now tracks removed/evicted record entries as
+  tombstone debt and compacts its record table before tombstone churn can force
+  a resize past the 8,192-record bound. This addresses the root cause of the
+  rc.10 24 h `soak.memory` growth (`FAIL` solely on `soak.memory`, +27.4% vs
+  the unchanged ≤25% bound) and adds the regression test
+  `records_table_stays_bounded_under_eviction_churn`.
+
+### Verification
+
+No Release Candidate 12 privileged qualification row has been executed on
+this artifact/object: kernel compatibility matrix, broker/privileged tests,
+live-connectivity and 24 h soak are `NOT_RUN`. Historical rc.10 evidence and
+the completed rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% against the
+unchanged ≤25% bound) apply only to the rc.10 artifact/object and do not
+transfer. Production remains `NOT QUALIFIED`.
+
+## [0.1.0-rc.11] — 2026-12-26
+
+Unpublished, untagged, and unqualified `0.1.0-rc.11` source candidate; no
+rc.11 tag, package, published artifact or qualification record is claimed.
+The candidate embeds the rebuilt BPF object (2,239,312 bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`, source digest
+`1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6`; 84
+program sections / 90 program symbols / 75 logical programs). An unpublished,
+unqualified portable candidate binary (`target/release/warden`, 11,534,136
+bytes, SHA-256
+`aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`, built
+with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`,
+dynamically linked only to `libc` and `libm`; no `libgcc_s`,
+`libssl`/`libcrypto` linkage) reports
+`warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
+
+### Changed
+
+- Opt-in broker daemons use systemd socket activation (`warden-bpf.socket` and
+  `warden-priv.socket`, `ListenSequentialPacket`, root-owned group-`warden`
+  `0660` sockets, `RemoveOnStop=true`, `PartOf=warden.service`), with strict
+  `LISTEN_PID`/`LISTEN_FDS`/fd-3 validation and `FD_CLOEXEC` handling.
+- The egress packet state is stack-allocated and passed to the noinline
+  helpers; the userspace agent TGID loader derives init-namespace TGID from
+  `NStgid` and fails closed on missing/zero identity in kernel guards and the
+  kill responder.
+
+### Verification
+
+No Release Candidate 11 privileged qualification row has been executed on
+this artifact/object: kernel compatibility matrix, broker/privileged tests,
+live-connectivity and 24 h soak are `NOT_RUN`. Historical rc.10 evidence and
+the completed rc.10 24 h soak `FAIL` (solely `soak.memory`, +27.4% against the
+unchanged ≤25% bound) apply only to the rc.10 artifact/object and do not
+transfer. Production remains `NOT QUALIFIED`.
 
 ## [0.1.0-rc.10] — 2026-12-23
 

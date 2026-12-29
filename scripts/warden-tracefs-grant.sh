@@ -20,10 +20,23 @@
 # cannot leave a recycled gid with read access to tracefs.
 set -eu
 
-TARGET="${WARDEN_TRACEFS_PATH:-/sys/kernel/tracing}"
-STATE="${WARDEN_TRACEFS_STATE:-/run/warden-tracefs-grant.state}"
-GROUP="${WARDEN_TRACEFS_GROUP:-warden}"
-MOUNT="${WARDEN_MOUNT:-/bin/mount}"
+# R34-T3-02: When executing as root, never honor ambient environment overrides
+# (e.g. via `sudo -E` or env_keep) for the mount binary or tracefs/state paths.
+if [ "$(id -u)" -eq 0 ]; then
+    TARGET="/sys/kernel/tracing"
+    STATE="/run/warden-tracefs-grant.state"
+    GROUP="warden"
+    if [ -x /bin/mount ]; then
+        MOUNT="/bin/mount"
+    else
+        MOUNT="/usr/bin/mount"
+    fi
+else
+    TARGET="${WARDEN_TRACEFS_PATH:-/sys/kernel/tracing}"
+    STATE="${WARDEN_TRACEFS_STATE:-/run/warden-tracefs-grant.state}"
+    GROUP="${WARDEN_TRACEFS_GROUP:-warden}"
+    MOUNT="${WARDEN_MOUNT:-/bin/mount}"
+fi
 
 say() { printf 'warden-tracefs-grant: %s\n' "$*"; }
 die() { printf 'warden-tracefs-grant: ERROR: %s\n' "$*" >&2; exit 1; }
@@ -41,6 +54,7 @@ EOF
 }
 
 require_tracefs() {
+    [ ! -L "$TARGET" ] || die "$TARGET is a symlink; refusing to operate on symlinked tracefs path"
     [ -d "$TARGET" ] || die "$TARGET is missing; tracefs is not mounted (start sys-kernel-tracing.mount first)"
     fs="$(stat -f -c '%T' "$TARGET" 2>/dev/null || true)"
     [ "$fs" = "tracefs" ] || die "$TARGET is not a tracefs mount (fstype '${fs:-unknown}'); refusing to change it"
@@ -78,6 +92,7 @@ apply_grant() {
     [ -n "$gid" ] \
         || die "group '$GROUP' does not exist; run the installer or 'groupadd --system $GROUP' before starting Warden"
 
+    [ ! -L "$STATE" ] || die "grant state path $STATE is a symlink; refusing to trust it"
     if [ ! -e "$STATE" ]; then
         uid="$(stat -c '%u' "$TARGET")"
         old_gid="$(stat -c '%g' "$TARGET")"
@@ -88,8 +103,11 @@ apply_grant() {
         case "$old_mode" in
             *[!0-7]*) die "could not read the pre-grant tracefs mode; refusing to guess" ;;
         esac
-        tmp="$STATE.tmp.$$"
-        (umask 077 && printf 'uid=%s\ngid=%s\nmode=%s\n' "$uid" "$old_gid" "$old_mode" >"$tmp")
+        state_dir="$(dirname "$STATE")"
+        [ ! -L "$state_dir" ] || die "grant state dir $state_dir is a symlink; refusing to write"
+        tmp="$(umask 077 && mktemp "$state_dir/.warden-tracefs-grant.XXXXXX")"
+        chmod 0600 "$tmp"
+        printf 'uid=%s\ngid=%s\nmode=%s\n' "$uid" "$old_gid" "$old_mode" >"$tmp"
         mv -f "$tmp" "$STATE"
         say "recorded pre-grant tracefs root owner uid=$uid gid=$old_gid mode=$old_mode"
     fi
@@ -130,6 +148,9 @@ check_grant() {
 }
 
 restore_grant() {
+    [ ! -L "$STATE" ] || die "grant state path $STATE is a symlink; refusing to trust it"
+    [ ! -L "$(dirname "$STATE")" ] || die "grant state dir $(dirname "$STATE") is a symlink; refusing to trust it"
+    [ ! -L "$TARGET" ] || die "$TARGET is a symlink; refusing to operate on symlinked tracefs path"
     if [ ! -e "$STATE" ]; then
         say "no recorded grant state; nothing to restore"
         return 0

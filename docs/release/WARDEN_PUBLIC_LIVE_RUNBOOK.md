@@ -1,4 +1,134 @@
-# WARDEN Public Release Candidate 9 — sanitized live-validation runbook
+# WARDEN Public Release Candidate 14 — sanitized live-validation runbook
+
+This runbook is the public-facing replacement for excluded raw validation logs
+(`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
+to reproduce only the read-only checks and the narrowly scoped, disposable-VM
+checks whose sanitized results are summarized in the PRQ reports below. It does
+not contain a raw host log, credential, hostname, account, PID, or private IP.
+
+> **Status boundary:** WARDEN `v0.1.0-rc.14` (Public Release Candidate 14) is
+> an unpublished, untagged, unqualified experimental source candidate and not a
+> qualified EDR/XDR replacement; no rc.14 tag, package, published artifact or
+> qualification record is claimed. It rebuilds the eBPF object with
+> verifier-compatible guard programs for Linux 5.14/5.15 and 6.8 (restored
+> `guard_fd_inode` sequence-liveness sentinel and `WARDEN_ACCESS_NO_EMIT`
+> guard, guarded `warden_guard_file_ioctl` program, flattened bounded
+> single-walk `warden_netlink_msg_has_xdp`), fixes the
+> `privileged.xdp_cgroup` verifier budget by parsing once into a per-CPU array
+> scratch map (`egress_pkt_scratch`, 42 maps) reloaded by the noinline
+> observe/exact/LPM phases (existing map names/keys unchanged), adds the
+> out-of-process plugin system (`src/plugins/`) and installer hardening, and keeps the rc.13
+> one-command installer, the rc.12 Wave-19 fixes and `ProcessIdentityEngine`
+> tombstone-compaction fix.
+>
+> The current object is the rc.14 embedded eBPF object: 2,190,632 bytes, SHA-256
+> `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a
+> `7cc7028511f5bce3` (`bpf/.built-from` source digest
+> `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867`; 84
+> program sections / 90 program symbols: 75 logical CO-RE eBPF programs
+> including 32 observational sensors, 6 `fexit` counters and thirty BPF-LSM
+> hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps and 1 optional XDP
+> shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines). An
+> unpublished, unqualified portable candidate binary was built once from this
+> tree with Zig 0.14.1 targeting glibc 2.34 (`target/release/warden`,
+> 11,553,136 bytes, SHA-256
+> `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`, highest
+> required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6` and
+> `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting
+> `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`);
+> it is not a qualification artifact.
+>
+> **This object/artifact has not been requalified as a whole**, and production
+> remains `NOT QUALIFIED`. Focused validation in fresh disposable VMs (deleted
+> after the run) passed `xdp_cgroup_privileged` and `preopened_fd_guard` on
+> Debian 13 and Rocky Linux 9.9 (1 passed / 0 failed each; evidence
+> `evidence/rc14-verifier-fix-validation/`). The full five-kernel guest matrix
+> was then executed on the rebuilt artifact/object in five fresh disposable VMs
+> (each deleted after its row; all five deleted; no protected VM touched) on
+> 2026-12-29 and PASSed all five rows: Debian 12 (`6.1.0-59-amd64`), Debian 13
+> (`6.12.122+deb13-amd64`), Rocky Linux 9.9
+> (`5.14.0-741.38.1.el9_9.x86_64`), Ubuntu 22.04 (`5.15.0-217-generic`) and
+> Ubuntu 24.04 (`6.8.0-163-generic`), each 252 PASS / 0 FAIL / 0 BLOCKED, total
+> 1,260 PASS / 0 FAIL / 0 BLOCKED; evidence
+> `evidence/rc14-kernel-matrix-rebuilt/`. The earlier five-kernel guest matrix
+> ran on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` and
+> failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED); evidence
+> `evidence/rc14-kernel-matrix/` is preserved without transfer. Standalone
+> exhaustive egress and kill-responder edge matrices, bare-host row, clean-host
+> installer/operator row, qualification campaign Phases 1–4, live production
+> WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4
+> TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment
+> false-positive/availability measurement remain `NOT_RUN`. No rc.14 soak
+> preregistration exists and no rc.14 soak has started.
+>
+> **Historical evidence does not transfer.** The historical rc.13 candidate
+> (`3e90970e…` / object `45d1cd2f…`, 2,239,312 bytes) had every privileged row
+> `NOT_RUN`; no rc.13 soak was started, and its artifact and statements apply
+> only to rc.13. The historical rc.12 and rc.11 candidates (`c71522d2…` and
+> `aff6aafa…`, both carrying object `45d1cd2f…`) had every privileged row
+> `NOT_RUN`; no rc.12 or rc.11 soak was started, and their artifacts and
+> statements apply only to rc.12 and rc.11 respectively. The rc.10 artifact
+> `9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596` / object
+> `c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6` evidence
+> in the historical rc.10 sections below applies only to that artifact/object,
+> including its completed 24 h soak **`FAIL`** solely on `soak.memory` (+27.4%
+> against the unchanged ≤25% bound; other 14 criteria `PASS`; raw evidence
+> under `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`). The
+> historical rc.9 and rc.8 sections and all earlier evidence likewise apply
+> only to their own artifacts/objects and must not be carried forward as
+> qualification of the current Release Candidate 14 object. `NOT_RUN`, `SKIP`,
+> `FAIL`, `PARTIAL` and `BLOCKED` are never reported as `PASS`.
+
+# Historical — WARDEN Public Release Candidate 13 sanitized live-validation runbook (superseded; retained as historical record only)
+
+This runbook section is retained as the historical rc.13 record. WARDEN
+`v0.1.0-rc.13` was an unpublished, untagged, unqualified source candidate. It
+kept the rc.12 Wave-19 fixes, hardening and `ProcessIdentityEngine`
+tombstone-compaction fix, and added the professional one-command installer
+(root `install.sh` bootstrap and hardened inner `packaging/tarball/install.sh`).
+Its candidate object was 2,239,312 bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`; its unpublished, unqualified portable candidate binary was
+11,535,288 bytes, SHA-256
+`3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a`,
+reporting `warden 0.1.0-rc.13 — eBPF object 2239312 bytes (fnv-1a
+83cad63398ba88b5)`. Every privileged qualification row on rc.13 was `NOT_RUN`;
+no rc.13 soak was started and no rc.13 tag, package, published artifact or
+qualification record is claimed.
+
+# Historical — WARDEN Public Release Candidate 12 sanitized live-validation runbook (superseded; retained as historical record only)
+
+This runbook section is retained as the historical rc.12 record. WARDEN
+`v0.1.0-rc.12` was an unpublished, untagged, unqualified source candidate. It
+carried the rc.11 Wave-19 fixes and hardening plus the `ProcessIdentityEngine`
+tombstone-compaction fix in `src/process_identity.rs` addressing the historical
+rc.10 `soak.memory` growth. The historical rc.12 candidate object was 2,239,312
+bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`; its unpublished, unqualified portable candidate binary was
+11,535,288 bytes, SHA-256
+`c71522d24f83b1ce35b9a5e0c965369655a8f3eb86093a65381994b5053c2e1b`,
+reporting `warden 0.1.0-rc.12 — eBPF object 2239312 bytes (fnv-1a
+83cad63398ba88b5)`. Every privileged qualification row on rc.12 was `NOT_RUN`;
+no rc.12 soak was started and no rc.12 tag, package, published artifact or
+qualification record is claimed.
+
+# Historical — WARDEN Public Release Candidate 11 sanitized live-validation runbook (superseded; retained as historical record only)
+
+This runbook section is retained as the historical rc.11 record. WARDEN
+`v0.1.0-rc.11` was an unpublished, untagged, unqualified source candidate
+carrying the Wave-19 fixes and hardening. The historical rc.11 candidate object
+was 2,239,312 bytes, SHA-256
+`45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a
+`83cad63398ba88b5`; its unpublished, unqualified portable candidate binary was
+11,534,136 bytes, SHA-256
+`aff6aafaadd3c04aa848724ff1bcf2eeb62b6a00b33bfb8265b1a6c1077a5ccb`,
+reporting `warden 0.1.0-rc.11 — eBPF object 2239312 bytes (fnv-1a
+83cad63398ba88b5)`. Every privileged qualification row on rc.11 was `NOT_RUN`;
+no rc.11 soak was started and no rc.11 tag, package, published artifact or
+qualification record is claimed.
+
+# Historical — WARDEN Public Release Candidate 9 sanitized live-validation runbook (superseded; retained as historical record only)
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how
@@ -162,7 +292,7 @@ not contain a raw host log, credential, hostname, account, PID, or private IP.
 > rc.9 they are `NOT_RUN`. Do not enable `allow_remote_commands` on a host you
 > cannot recover through an out-of-band console.
 
-# WARDEN Public Release Candidate 10 — sanitized live-validation runbook
+# Historical — WARDEN Public Release Candidate 10 sanitized live-validation runbook (superseded; 24 h soak FAIL; retained as historical record only)
 
 This runbook is the public-facing replacement for excluded raw validation logs
 (`scripts/LIVE_VALIDATION.md`) and superseded operator guides. It describes how

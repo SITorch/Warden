@@ -4,8 +4,8 @@
 #   1. clang compiles the CO-RE eBPF object (bpf/warden.bpf.o) against a
 #      vmlinux.h generated from THIS host's BTF. That object is embedded into
 #      the Rust binary at build time (include_bytes_aligned! in src/loader.rs).
-#   2. cargo builds the single userspace agent (dynamically linked to the host's
-#      libssl/libcrypto for the optional mTLS bridge; not a fully static binary).
+#   2. cargo builds the single userspace agent (pure-Rust ring/rustls TLS for the
+#      optional mTLS bridge; dynamically linked only to libc/libgcc/zlib/zstd).
 #
 # `make` builds both; `make install` places the binary, config, and systemd
 # unit; `make check` validates config + toolchain without touching the kernel.
@@ -117,6 +117,7 @@ self-test: agent
 test-cli: agent
 	bash scripts/tests/test_config_engine_cli.sh $(abspath $(BIN))
 	bash scripts/tests/test_install_wizard.sh $(abspath $(BIN))
+	bash scripts/tests/test_easy_install.sh $(abspath $(BIN))
 
 test: bpf
 # `secure_fs` correctly refuses group-writable parent directories (WRD-24), and
@@ -154,6 +155,8 @@ install:
 	}
 	@getent group warden >/dev/null 2>&1 || groupadd --system warden
 	@id -u warden >/dev/null 2>&1 || useradd --system --gid warden --home-dir /var/lib/warden --no-create-home --shell /usr/sbin/nologin warden
+	@getent group warden-priv >/dev/null 2>&1 || groupadd --system warden-priv
+	@id -u warden-priv >/dev/null 2>&1 || useradd --system --gid warden-priv --home-dir /var/lib/warden-priv --no-create-home --shell /usr/sbin/nologin warden-priv
 	install -d $(SBINDIR) $(LIBEXECDIR) $(DOCDIR)
 	install -d -m 0750 -o root -g warden $(CONFDIR)
 	install -m 0755 $(BIN) $(SBINDIR)/warden
@@ -167,9 +170,22 @@ install:
 	install -m 0644 systemd/warden.service $(UNITDIR)/warden.service
 	install -m 0644 systemd/warden-tracefs.service $(UNITDIR)/warden-tracefs.service
 	install -m 0644 systemd/warden-deadman@.service $(UNITDIR)/warden-deadman@.service
+	install -m 0644 systemd/warden-bpf.service $(UNITDIR)/warden-bpf.service
+	install -m 0644 systemd/warden-bpf.socket $(UNITDIR)/warden-bpf.socket
+	install -m 0644 systemd/warden-priv.service $(UNITDIR)/warden-priv.service
+	install -m 0644 systemd/warden-priv.socket $(UNITDIR)/warden-priv.socket
 	@if [ -d /usr/lib/sysusers.d ] && [ -r systemd/warden.sysusers ]; then \
 		install -m 0644 systemd/warden.sysusers /usr/lib/sysusers.d/warden.conf; \
 	fi
+	@# L5-05: numeric core/priv account ids for the opt-in broker units, written
+	@# atomically (same-directory tempfile + rename) as root:warden 0640.
+	@core_uid=$$(id -u warden); core_gid=$$(getent group warden | cut -d: -f3); \
+	priv_uid=$$(id -u warden-priv); priv_gid=$$(getent group warden-priv | cut -d: -f3); \
+	tmp=$$(mktemp $(CONFDIR)/.broker-ids.env.XXXXXX); \
+	printf 'WARDEN_BROKER_CORE_UID=%s\nWARDEN_BROKER_CORE_GID=%s\nWARDEN_PRIV_UID=%s\nWARDEN_PRIV_GID=%s\n' \
+		"$$core_uid" "$$core_gid" "$$priv_uid" "$$priv_gid" >"$$tmp"; \
+	chmod 0640 "$$tmp" && chown root:warden "$$tmp" && \
+	mv -f "$$tmp" $(CONFDIR)/broker-ids.env || { rm -f "$$tmp"; exit 1; }
 	install -m 0644 README.md $(DOCDIR)/README.md
 	@# These two files are compiled into tests/network_coverage_matrix.rs; the
 	@# standalone archive must ship them or its structural contract will not build.
@@ -185,15 +201,17 @@ install:
 	@echo "  systemctl enable --now warden"
 
 uninstall:
-	-systemctl disable --now warden 2>/dev/null || true
-	-systemctl stop warden-tracefs.service 2>/dev/null || true
+	@# L5-01/L5-02: stop activation sockets before broker services in one
+	@# transaction, then disable every shipped unit so no dangling symlink remains.
+	-systemctl stop warden.service warden-bpf.socket warden-priv.socket warden-bpf.service warden-priv.service warden-tracefs.service 2>/dev/null || true
+	-systemctl disable warden.service warden-bpf.socket warden-priv.socket warden-bpf.service warden-priv.service warden-tracefs.service 2>/dev/null || true
 	@# ExecStop restores the recorded tracefs owner/mode; this direct fallback
 	@# covers a host where the unit was already unloaded but the grant remains.
 	@if [ -x $(LIBEXECDIR)/warden-tracefs-grant ]; then \
 		$(LIBEXECDIR)/warden-tracefs-grant restore 2>/dev/null || \
 		echo "warning: tracefs grant restore reported an error; inspect manually"; \
 	fi
-	rm -f $(SBINDIR)/warden $(LIBEXECDIR)/warden-tracefs-grant $(UNITDIR)/warden.service $(UNITDIR)/warden-tracefs.service $(UNITDIR)/warden-deadman@.service
+	rm -f $(SBINDIR)/warden $(LIBEXECDIR)/warden-tracefs-grant $(UNITDIR)/warden.service $(UNITDIR)/warden-tracefs.service $(UNITDIR)/warden-deadman@.service $(UNITDIR)/warden-bpf.service $(UNITDIR)/warden-bpf.socket $(UNITDIR)/warden-priv.service $(UNITDIR)/warden-priv.socket /usr/lib/sysusers.d/warden.conf
 	-rmdir $(LIBEXECDIR) 2>/dev/null || true
 	@# W-R8: remove the installed docs too, so an upgrade+uninstall of a newer
 	@# build cannot leave a guide describing a binary that is no longer here.

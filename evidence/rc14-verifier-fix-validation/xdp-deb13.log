@@ -1,0 +1,11 @@
+### w-fix-deb13 2026-12-29T14:08:19Z
+6.12.122+deb13-amd64
+warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)
+
+running 1 test
+test xdp_drv_attaches_to_veth_and_cgroup_skb_attaches_to_isolated_cgroup ... Cannot find device "wdn_xdp_a"
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 6.44s
+
+EXIT=0

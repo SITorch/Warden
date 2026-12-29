@@ -1,0 +1,17 @@
+id = "warden-webhook-notifier"
+version = "1.0.0"
+enabled = true
+socket_path = "/run/warden-plugins/warden-webhook-notifier.sock"
+expected_uid = 992
+expected_gid = 992
+binary_path = "/usr/local/lib/warden-plugins/warden-webhook-notifier"
+binary_sha256 = "<64-lowercase-hex-sha256>"
+ed25519_pubkey_hex = "<64-lowercase-hex-ed25519-pubkey>"
+manifest_signature_ed25519 = "<128-lowercase-hex-ed25519-signature>"
+allowed_events = ["on_finding"]
+allowed_capabilities = ["enrich_metadata"]
+timeout_ms = 250
+max_queue_len = 256
+max_proposals_per_min = 120
+circuit_breaker_threshold = 5
+circuit_breaker_cooldown_secs = 30

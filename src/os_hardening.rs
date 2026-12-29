@@ -900,7 +900,8 @@ fn probe_ima(paths: &ProbePaths) -> ImaReport {
     ) {
         Ok((bytes, algo)) => {
             let parsed_algo = parse_measurement_hash_algorithm(&bytes);
-            report.hash_algorithm = algo.or(parsed_algo);
+            // R29-T3-06: Prefer the actual parsed measurement hash algorithm over symlink suffix.
+            report.hash_algorithm = parsed_algo.or(algo);
             ImaFileRead::Readable
         }
         Err(e) => from_read_result::<()>(Err(e))
@@ -1278,9 +1279,11 @@ fn probe_dm_verity(paths: &ProbePaths, require_system_mount: bool) -> DmVerityRe
 
     let mut verity_mounts: Vec<String> = Vec::new();
     let mut mount_evidence_incomplete = false;
+    let mut separate_usr_present = false;
     if !verity_devices.is_empty() {
         match read_mountinfo(paths) {
             Some(entries) => {
+                separate_usr_present = entries.iter().any(|e| e.mount_point == "/usr");
                 for dev_name in &verity_devices {
                     let Some((_, dev_path)) = dm_paths.iter().find(|(name, _)| name == dev_name)
                     else {
@@ -1317,10 +1320,23 @@ fn probe_dm_verity(paths: &ProbePaths, require_system_mount: bool) -> DmVerityRe
             None => mount_evidence_incomplete = true,
         }
     }
-    let system_mount_verified = !verity_mounts.is_empty();
+    // R29-T3-05: If `/usr` is mounted as a distinct filesystem in mountinfo,
+    // require `/usr` to ALSO be verified read-only dm-verity before reporting Active.
+
+    let root_verified = verity_mounts.iter().any(|m| m.ends_with(":/"));
+    let usr_verified = verity_mounts.iter().any(|m| m.ends_with(":/usr"));
+    // R32-T3-01: When `/usr` is mounted separately, require BOTH `/` and `/usr`
+    // to be verified read-only dm-verity so a mutable rootfs cannot pass as Active.
+    let system_mount_verified = if separate_usr_present {
+        root_verified && usr_verified
+    } else {
+        root_verified
+    };
 
     let status = if !corrupted_devices.is_empty() {
         DmVerityStatus::Corrupted
+    } else if control_failed || metadata_incomplete {
+        DmVerityStatus::Unknown
     } else if !verity_devices.is_empty() {
         if !require_system_mount || system_mount_verified {
             DmVerityStatus::Active
@@ -1329,8 +1345,6 @@ fn probe_dm_verity(paths: &ProbePaths, require_system_mount: bool) -> DmVerityRe
         } else {
             DmVerityStatus::Unmounted
         }
-    } else if control_failed || metadata_incomplete {
-        DmVerityStatus::Unknown
     } else {
         DmVerityStatus::Absent
     };
@@ -2286,17 +2300,27 @@ mod tests {
             .iter()
             .any(|i| i.key == "dm_verity_unknown_required"));
 
-        // Read-only /usr split mount satisfies required system protection.
+        // R32-T3-01: Split /usr with unverified or missing / rootfs must NOT pass as Active.
         std::fs::write(
             &mountinfo,
-            "36 35 253:0 / /usr ro,relatime shared:1 - ext4 /dev/dm-0 ro\n",
+            "35 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n36 35 253:0 / /usr ro,relatime shared:1 - ext4 /dev/dm-0 ro\n",
         )
-        .expect("mountinfo /usr");
+        .expect("mountinfo unverified root + verity /usr");
+        let posture = assess(&paths(&root), &required);
+        assert_eq!(posture.dm_verity.status, DmVerityStatus::Unmounted);
+        assert!(!posture.dm_verity.system_mount_verified);
+
+        // Both / and split /usr backed by read-only dm-verity satisfy required system protection.
+        std::fs::write(
+            &mountinfo,
+            "35 1 253:0 / / ro,relatime shared:1 - ext4 /dev/dm-0 ro\n36 35 253:0 / /usr ro,relatime shared:1 - ext4 /dev/dm-0 ro\n",
+        )
+        .expect("mountinfo verified root + /usr");
         let posture = assess(&paths(&root), &required);
         assert_eq!(posture.dm_verity.status, DmVerityStatus::Active);
         assert_eq!(
             posture.dm_verity.verity_mounts,
-            vec!["dm-0:/usr".to_string()]
+            vec!["dm-0:/".to_string(), "dm-0:/usr".to_string()]
         );
         assert_eq!(posture.tier, HardeningTier::Hardened);
         let _ = std::fs::remove_dir_all(&root);

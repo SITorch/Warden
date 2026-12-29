@@ -1121,6 +1121,7 @@ fn warden_v6_13_stage3_envelopes_reject_delimiters_and_stale_timestamps() {
         new_pub_hex: "00".repeat(32),
         grace_secs: 3600,
         issued_at_unix: 1_700_000_000,
+        tenant_id: None,
         signature_hex: "aa".repeat(64),
     };
     assert!(
@@ -1134,6 +1135,7 @@ fn warden_v6_13_stage3_envelopes_reject_delimiters_and_stale_timestamps() {
         new_pub_hex: "00".repeat(32),
         grace_secs: 3600,
         issued_at_unix: 1_600_000_000,
+        tenant_id: None,
         signature_hex: "aa".repeat(64),
     };
     assert!(
@@ -1146,6 +1148,7 @@ fn warden_v6_13_stage3_envelopes_reject_delimiters_and_stale_timestamps() {
         revoke_node_id: None,
         reason: "compromised".into(),
         issued_at_unix: 1_700_001_000,
+        tenant_id: None,
         signature_hex: "bb".repeat(64),
     };
     assert!(
@@ -2378,6 +2381,8 @@ fn w8_m03_cross_user_ns_capability_grant_downgraded_to_low_no_kill() {
         cap_old: 0,
         cap_new: 0x3ffffffffff,
         user_ns_changed: true,
+        any_id_to_root: false,
+        non_eff_cap_gain: false,
     });
     let finding = det
         .judge(&ev)
@@ -2531,6 +2536,8 @@ fn w8_m10_kernel_integrity_incomplete_snapshot_not_clean_and_emits_gap() {
             bpf_links_complete: true,
             lsm_complete: true,
             ftrace_complete: true,
+            kernel_tainted_complete: true,
+            hardening_sysctls_complete: true,
         },
         ..KernelStateSnapshot::default()
     };
@@ -2545,6 +2552,8 @@ fn w8_m10_kernel_integrity_incomplete_snapshot_not_clean_and_emits_gap() {
             bpf_links_complete: true,
             lsm_complete: true,
             ftrace_complete: false,
+            kernel_tainted_complete: true,
+            hardening_sysctls_complete: true,
         },
         ..KernelStateSnapshot::default()
     };
@@ -3530,6 +3539,8 @@ fn w8_m69_pinned_exes_are_authoritative_and_reject_deleted_suffix() {
         cap_old: 0,
         cap_new: 0,
         user_ns_changed: false,
+        any_id_to_root: false,
+        non_eff_cap_gain: false,
     });
     let findings = det.judge_and_drain(&ev);
     assert!(
@@ -4782,7 +4793,10 @@ fn w8_l20_k8s_env_metadata_marked_untrusted_and_preserved_across_upsert() {
         b"POD_NAMESPACE=prod\0POD_NAME=api-0\0CONTAINER_NAME=web\0",
     );
     assert_eq!(ctx.k8s_container_name.as_deref(), Some("web"));
-    assert_eq!(ctx.k8s_metadata_source, Some("proc_environ_untrusted"));
+    assert_eq!(
+        ctx.k8s_metadata_source,
+        Some("cgroup_and_proc_environ_untrusted")
+    );
 
     let det_src = source_scan::module_source("src/detect.rs");
     assert!(det_src.contains("\"k8s_container_name\""));

@@ -29,7 +29,11 @@ The repository administrator records all three checks here:
 
 | Version | Supported |
 |---|---|
-| `v0.1.0-rc.10` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The current rebuilt working-tree object `c050b2e6…` has not been requalified as a whole; the 24 h soak completed `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), and production remains `NOT QUALIFIED`. See [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md) for executed evidence and remaining `NOT_RUN` rows. |
+| `v0.1.0-rc.14` (current source candidate) | Unpublished and unqualified; security fixes on the current line on a best-effort basis, no stability guarantee. The rebuilt rc.14 object/artifact fixes the `privileged.xdp_cgroup` verifier budget; focused disposable-VM validation passed `xdp_cgroup_privileged` and `preopened_fd_guard` (1/0 each) on Debian 13 and Rocky Linux 9.9, and the full five-kernel guest matrix on the rebuilt artifact/object PASSed 5/5 (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04; 252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED total; `evidence/rc14-kernel-matrix-rebuilt/`). The earlier five-kernel guest matrix on the superseded rc.14 artifact `25208d21…` / object `aa3449fd…` failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED; Debian 13 and Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup`, verifier `ENOSPC`/`StorageFull`) and is preserved without transfer. Standalone exhaustive egress and kill-responder edge matrices, bare-host and clean-host rows, campaign phases, E-09, official Phase 4 adjudication, real-environment measurement and the soak remain `NOT_RUN` on the rebuilt Release Candidate 14 object; the portable candidate binary (`8d7a2ddc…`, `GLIBC_2.34`) embeds the rebuilt object `78e64fe5…` (2,190,632 bytes). It adds verifier-compatible guard programs for Linux 5.14/5.15 and 6.8, the `privileged.xdp_cgroup` verifier-budget fix (per-CPU `egress_pkt_scratch` map), the out-of-process plugin system, and installer hardening while keeping the rc.13 one-command installer and the rc.12 `ProcessIdentityEngine` tombstone-compaction fix for the rc.10 `soak.memory` growth; production remains `NOT QUALIFIED`. See [`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for current boundaries. |
+| `v0.1.0-rc.13` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.14`. No rc.13 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `3e90970e…` / object `45d1cd2f…` (2,239,312 bytes), one-command installer and prior fixes apply only to rc.13 and do not transfer |
+| `v0.1.0-rc.12` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.13`. No rc.12 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `c71522d2…` / object `45d1cd2f…` and `ProcessIdentityEngine` tombstone-compaction fix apply only to rc.12 and do not transfer |
+| `v0.1.0-rc.11` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.12`. No rc.11 privileged qualification row, kernel matrix or soak was executed; its candidate artifact `aff6aafa…` / object `45d1cd2f…` and Wave-19 changes apply only to rc.11 and do not transfer |
+| `v0.1.0-rc.10` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.11`. Its evidence belongs to artifact `9a08ad49…` / object `c050b2e6…` (rc.10), including the completed 24 h soak `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound), and does not transfer |
 | `v0.1.0-rc.9` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`; its evidence belongs to artifact `93456cbe…` / object `c050b2e6…` (rc.9) and does not transfer |
 | `v0.1.0-rc.8` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.10`; its frozen artifact `034c7517…` / object `de280808…` five-guest-row evidence applies only to that frozen artifact/object and does not transfer |
 | `v0.1.0-rc.7` (previous source candidate) | Historical only; unpublished and unqualified; superseded by `v0.1.0-rc.8`; its evidence belongs to artifact `a5c297e8…` / object `5cec550c…` and does not transfer |
@@ -41,14 +45,40 @@ The repository administrator records all three checks here:
 | `v0.1.0-rc.1` (previous candidate) | Historical only; superseded by `v0.1.0-rc.2` |
 | development `main` | Yes — preferred target for reports against current code |
 
-The current rebuilt working-tree object is 2,249,120 bytes, SHA-256
-`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6`, FNV-1a
-`c05189a4cf75ef6d` (`bpf/.built-from` source digest
-`2b64f01cdfd2cd7fd4df3e569d9b9a827b455c0dd144a35455354819714f4be3`). It has
-not been requalified as a whole; the 24 h soak completed `FAIL` solely on
-`soak.memory` (+27.4% vs the unchanged ≤25% bound), and production remains
-`NOT QUALIFIED`. See [`docs/release/RC10_TEST_EVIDENCE.md`](docs/release/RC10_TEST_EVIDENCE.md)
-for executed rows, remaining `NOT_RUN` items, and historical boundaries.
+The current portable candidate embeds the rebuilt working-tree object 2,190,632 bytes, SHA-256
+`78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a
+`7cc7028511f5bce3` (`bpf/.built-from` source digest
+`140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867`). Focused
+validation in fresh disposable VMs on this rebuilt object/artifact passed
+`xdp_cgroup_privileged` and `preopened_fd_guard` (1 passed / 0 failed each) on
+Debian 13 and Rocky Linux 9.9 (`evidence/rc14-verifier-fix-validation/`). The
+full five-kernel guest matrix on the rebuilt artifact/object then PASSed all
+five rows in five fresh disposable VMs (all deleted after the run; no protected
+VM touched): Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04 and Ubuntu
+24.04, each 252 PASS / 0 FAIL / 0 BLOCKED, total 1,260 PASS / 0 FAIL / 0
+BLOCKED (`evidence/rc14-kernel-matrix-rebuilt/`). The earlier five-kernel
+guest matrix ran on the superseded artifact `25208d21…` / object `aa3449fd…`
+and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED; Debian
+13 and Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup`, verifier
+`ENOSPC`/`StorageFull`); it is preserved under `evidence/rc14-kernel-matrix/`
+and does not transfer. Standalone exhaustive egress and kill-responder edge
+matrices, bare-host and clean-host rows, campaign phases, E-09, official Phase
+4 adjudication, real-environment measurement and the soak remain `NOT_RUN` on
+the rebuilt Release Candidate 14 object; production remains `NOT QUALIFIED`. The
+rc.14 candidate binary
+(`8d7a2ddc…`, 11,553,136 bytes) adds verifier-compatible guard programs for
+Linux 5.14/5.15 and 6.8, the `privileged.xdp_cgroup` verifier-budget fix
+(per-CPU `egress_pkt_scratch` array reloaded by the noinline phases of
+`warden_egress_pkt`; existing map names/keys unchanged), the out-of-process
+plugin system, and installer hardening while keeping the rc.13 one-command
+installer and the rc.12
+`ProcessIdentityEngine` tombstone-churn fix for the rc.10 `soak.memory` growth. Historical rc.10
+evidence —
+including the completed 24 h soak `FAIL` solely on `soak.memory` (+27.4% vs
+the unchanged ≤25% bound, other 14 criteria `PASS`) — applies only to the rc.10
+artifact/object and does not transfer. See
+[`docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md`](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md)
+for current boundaries.
 
 The last published pre-release is `v0.1.0-rc.2`; earlier candidates are
 historical only and are not supported.

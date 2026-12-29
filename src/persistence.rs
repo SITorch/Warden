@@ -398,8 +398,9 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
     let p = lower(&clean);
 
     // systemd enablement links: presence is an explicit wiring action.
-    if (p.contains("/systemd/") && p.contains(".wants/"))
-        || (p.contains("/systemd/") && p.contains(".requires/"))
+    // R44-T2-02: Include systemd .upholds/ (continuous restart enablement).
+    if p.contains("/systemd/")
+        && (p.contains(".wants/") || p.contains(".requires/") || p.contains(".upholds/"))
     {
         return Some(ArtifactClass {
             mechanism: Mechanism::SystemdUnit,
@@ -411,11 +412,16 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
         });
     }
     // systemd drop-in: extends or overrides an existing unit (service/timer/socket/path).
+    // R44-T2-02: Include .mount.d/, .scope.d/, .slice.d/, and .target.d/ drop-ins.
     if p.contains("/systemd/")
         && (p.contains(".service.d/")
             || p.contains(".timer.d/")
             || p.contains(".socket.d/")
-            || p.contains(".path.d/"))
+            || p.contains(".path.d/")
+            || p.contains(".mount.d/")
+            || p.contains(".scope.d/")
+            || p.contains(".slice.d/")
+            || p.contains(".target.d/"))
     {
         return Some(ArtifactClass {
             mechanism: Mechanism::SystemdUnit,
@@ -516,7 +522,9 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             rationale: "a shell profile is sourced by later login shells",
         });
     }
-    if p.contains("/udev/rules.d/") || p.contains("/modprobe.d/") {
+    // R44-T2-02: Include /modules-load.d/ (boot-time kernel module autoloading).
+    if p.contains("/udev/rules.d/") || p.contains("/modprobe.d/") || p.contains("/modules-load.d/")
+    {
         return Some(ArtifactClass {
             mechanism: Mechanism::InitScript,
             role: ArtifactRole::StartupScript,
@@ -576,7 +584,8 @@ pub(crate) fn classify_artifact(path: &str) -> Option<ArtifactClass> {
             rationale: "sshd configuration changes later remote authentication",
         });
     }
-    if p.ends_with("/authorized_keys") {
+    // R44-T2-02: Include legacy OpenSSH authorized_keys2.
+    if p.ends_with("/authorized_keys") || p.ends_with("/authorized_keys2") {
         return Some(ArtifactClass {
             mechanism: Mechanism::AuthorizedKeys,
             role: ArtifactRole::IdentityFile,
@@ -779,11 +788,39 @@ impl PersistenceTracker {
         if self.artifacts.len() < MAX_ARTIFACTS {
             return;
         }
-        // W4-M05: Evict lowest-stage, oldest artifact first without cloning paths in sort key.
+        // W4-M05 + R20-T1-13: Evict `Disabled` artifacts first, then lowest active
+        // stage (`Created` < `Modified` < `Registered` < `Activation*` < `ExecutionObserved`),
+        // oldest first, so dead/disabled entries cannot starve active persistence chains.
+        let stage_rank = |s: LifecycleStage| -> u8 {
+            match s {
+                LifecycleStage::Disabled => 0,
+                LifecycleStage::Created => 1,
+                LifecycleStage::Modified => 2,
+                LifecycleStage::Registered => 3,
+                LifecycleStage::ActivationConfigured => 4,
+                LifecycleStage::ActivationObserved => 5,
+                LifecycleStage::ExecutionObserved => 6,
+            }
+        };
+        // R38-T2-04: Factor artifact sensitivity into eviction priority.
+        let sensitivity_rank = |sens: Sensitivity| -> u8 {
+            match sens {
+                Sensitivity::Low => 0,
+                Sensitivity::Medium => 1,
+                Sensitivity::High => 2,
+            }
+        };
         let Some(key) = self
             .artifacts
             .iter()
-            .min_by_key(|(k, a)| (a.stage, a.last_update_ns, k.as_str()))
+            .min_by_key(|(k, a)| {
+                (
+                    stage_rank(a.stage),
+                    sensitivity_rank(a.class.sensitivity),
+                    a.last_update_ns,
+                    k.as_str(),
+                )
+            })
             .map(|(k, _)| k.clone())
         else {
             return;
@@ -940,6 +977,37 @@ impl PersistenceTracker {
         let Some(state) = self.artifacts.get_mut(key) else {
             return;
         };
+        // R27-T3-01: A `Disabled` tombstone must NEVER blind `PersistenceTracker`
+        // to atomic rename replacement, modification, activation, or execution.
+        // Resurrect the artifact when any active stage arrives on a Disabled entry.
+        if state.stage == LifecycleStage::Disabled && stage != LifecycleStage::Disabled {
+            let is_resurrection = obs.operation == "rename"
+                || matches!(
+                    stage,
+                    LifecycleStage::Created
+                        | LifecycleStage::Modified
+                        | LifecycleStage::Registered
+                        | LifecycleStage::ActivationConfigured
+                        | LifecycleStage::ActivationObserved
+                        | LifecycleStage::ExecutionObserved
+                );
+            if is_resurrection {
+                state.stage = stage;
+                state.reported_stages.clear();
+                state.activation_deadline_ns = None;
+                state.execution_deadline_ns = None;
+                if matches!(
+                    stage,
+                    LifecycleStage::ActivationObserved | LifecycleStage::ActivationConfigured
+                ) {
+                    state.activation_deadline_ns = Some(now.saturating_add(ACTIVATION_WINDOW_NS));
+                    state.execution_deadline_ns = Some(now.saturating_add(EXECUTION_WINDOW_NS));
+                }
+                Self::record_evidence(state, obs, detail, now);
+                self.emit(key, stage, confidence);
+                return;
+            }
+        }
         if stage == LifecycleStage::Modified && state.stage < LifecycleStage::Disabled {
             if state.stage < LifecycleStage::Modified {
                 state.stage = LifecycleStage::Modified;
@@ -951,7 +1019,11 @@ impl PersistenceTracker {
         if stage <= state.stage {
             // Still record the observation: repeat activations are evidence,
             // even though they do not advance the chain or emit again.
-            Self::record_evidence(state, obs, detail, now);
+            // R27-T3-01: Do not refresh `last_update_ns` on a Disabled tombstone
+            // when a duplicate Disabled arrives, so stale tombstones can expire.
+            if state.stage != LifecycleStage::Disabled {
+                Self::record_evidence(state, obs, detail, now);
+            }
             return;
         }
         state.stage = stage;
@@ -967,8 +1039,10 @@ impl PersistenceTracker {
 
     fn upsert(&mut self, obs: &Observation<'_>, class: ArtifactClass) -> String {
         let path = normalize_path(obs.path);
-        let key = format!("{}|{}", class.mechanism.as_str(), lower(&path));
-        self.evict_if_full();
+        let key = format!("{}|{}", class.mechanism.as_str(), path);
+        if !self.artifacts.contains_key(&key) {
+            self.evict_if_full();
+        }
         let now = self.clock_ns;
         let entry = self
             .artifacts
@@ -1053,18 +1127,17 @@ impl PersistenceTracker {
         let clean = normalize_path(obs.path);
         let is_full_path = clean.starts_with('/');
         let candidates: Vec<String> = if is_full_path {
-            // W8-M57: When a full canonical path is available, require exact path equality.
-            let clean_l = lower(&clean);
+            // W8-M57 / R9-H-04: Require exact case-sensitive path equality on Linux.
             self.artifacts
                 .iter()
-                .filter(|(_, a)| lower(&a.path) == clean_l)
+                .filter(|(_, a)| a.path == clean)
                 .map(|(k, _)| k.clone())
                 .collect()
         } else {
-            let leaf = lower(basename(&clean));
+            let leaf = basename(&clean);
             self.artifacts
                 .iter()
-                .filter(|(_, a)| lower(basename(&a.path)) == leaf)
+                .filter(|(_, a)| basename(&a.path) == leaf)
                 .map(|(k, _)| k.clone())
                 .collect()
         };
@@ -1126,17 +1199,36 @@ impl PersistenceTracker {
     }
 
     fn observe_exec(&mut self, obs: &Observation<'_>) {
-        let target = normalize_path(obs.peer_path);
-        let actor = normalize_path(obs.actor_exe);
+        // R20-T1-06: Strip kernel `" (deleted)"` suffix before matching executed
+        // binaries against tracked persistence artifacts.
+        let target_raw = normalize_path(obs.peer_path);
+        let target = target_raw
+            .strip_suffix(" (deleted)")
+            .unwrap_or(&target_raw)
+            .to_string();
+        let actor_raw = normalize_path(obs.actor_exe);
+        let actor = actor_raw
+            .strip_suffix(" (deleted)")
+            .unwrap_or(&actor_raw)
+            .to_string();
         let now = self.clock_ns;
         let candidates: Vec<(String, bool)> = self
             .artifacts
             .iter()
             .filter_map(|(k, a)| {
-                let ap = lower(&a.path);
+                let ap = a.path.as_str();
+                // R9-M-08: Exact case-sensitive match or '/' path-component boundary
+                // (never allow `/usr/bin/foo` to match `/usr/bin/foobar`).
                 let hit = !target.is_empty()
-                    && (lower(&target).ends_with(&ap)
-                        || (ap.len() > 8 && lower(&target).contains(&ap)));
+                    && !ap.is_empty()
+                    && (target == ap
+                        || crate::detect::has_path_prefix(&target, ap)
+                        // R44-T2-02: Strip leading '/' from `ap` so absolute tracked paths
+                        // do not produce a dead `//etc/...` suffix pattern.
+                        || {
+                            let ap_rel = ap.trim_start_matches('/');
+                            ap_rel.len() > 8 && target.ends_with(&format!("/{ap_rel}"))
+                        });
                 if hit {
                     Some((k.clone(), true))
                 } else {
@@ -1716,6 +1808,53 @@ mod tests {
         assert_eq!(
             classify_artifact("/var/spool/cron/atjobs/a00001").map(|a| a.mechanism),
             Some(Mechanism::Cron)
+        );
+    }
+
+    #[test]
+    fn wave5_case_distinct_paths_and_existing_update_no_evict() {
+        let mut engine = PersistenceTracker::new();
+        let obs_upper = file_op("/etc/cron.d/Job", "create", 1_000);
+        let obs_lower = file_op("/etc/cron.d/job", "create", 1_001);
+        let k1 = engine.upsert(&obs_upper, classify_artifact("/etc/cron.d/Job").unwrap());
+        let k2 = engine.upsert(&obs_lower, classify_artifact("/etc/cron.d/job").unwrap());
+        assert_ne!(k1, k2, "Linux persistence paths must be case-sensitive");
+        assert_eq!(engine.artifacts.len(), 2);
+
+        // R9-M-07: Updating an existing key at capacity must not evict unrelated entries.
+        for i in 0..MAX_ARTIFACTS {
+            let p = format!("/etc/cron.d/fill_{i}");
+            let o = file_op(&p, "create", 2_000 + i as u64);
+            engine.upsert(&o, classify_artifact(&p).unwrap());
+        }
+        assert_eq!(engine.artifacts.len(), MAX_ARTIFACTS);
+        let evicted_before = engine.evicted_artifacts;
+        let existing_path = engine.artifacts.values().next().unwrap().path.clone();
+        let o_update = file_op(&existing_path, "create", 99_999);
+        engine.upsert(&o_update, classify_artifact(&existing_path).unwrap());
+        assert_eq!(engine.evicted_artifacts, evicted_before);
+    }
+
+    #[test]
+    fn r27_t3_01_disabled_tombstone_resurrects_on_recreation() {
+        let mut engine = PersistenceTracker::new();
+        let path = "/etc/cron.d/backdoor";
+        let create_obs = file_op(path, "create", 1_000);
+        let key = engine.upsert(&create_obs, classify_artifact(path).unwrap());
+        assert_eq!(engine.artifacts[&key].stage, LifecycleStage::Registered);
+
+        // Full-path unlink transitions the artifact to a Disabled tombstone.
+        let remove_obs = file_op(path, "unlink", 2_000);
+        engine.observe(&remove_obs);
+        assert_eq!(engine.artifacts[&key].stage, LifecycleStage::Disabled);
+
+        // Recreating or modifying the same path must resurrect it from Disabled back to an active stage.
+        let recreate_obs = file_op(path, "create", 3_000);
+        engine.observe(&recreate_obs);
+        assert_ne!(
+            engine.artifacts[&key].stage,
+            LifecycleStage::Disabled,
+            "R27-T3-01: recreating a Disabled persistence path must resurrect its stage"
         );
     }
 }

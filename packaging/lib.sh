@@ -12,6 +12,10 @@
 #   /usr/lib/systemd/system/warden.service
 #   /usr/lib/systemd/system/warden-tracefs.service
 #   /usr/lib/systemd/system/warden-deadman@.service
+#   /usr/lib/systemd/system/warden-bpf.service
+#   /usr/lib/systemd/system/warden-bpf.socket
+#   /usr/lib/systemd/system/warden-priv.service
+#   /usr/lib/systemd/system/warden-priv.socket
 #   /usr/lib/sysusers.d/warden.conf
 #   /usr/share/doc/warden/
 #
@@ -42,8 +46,9 @@ check_version() {
         "Cargo.toml version '$have' != packaging/artifact.env '$WARDEN_VERSION'"
 }
 
-# Resolve the binary to package and refuse anything that is not the qualified
-# artifact. WARDEN_BINARY may point at a copy; the hash check is what matters.
+# Resolve the binary to package and refuse anything that is not the pinned
+# candidate artifact. WARDEN_BINARY may point at a copy; the hash check is what
+# matters.
 resolve_binary() {
     local bin=${WARDEN_BINARY:-$REPO_ROOT/target/release/warden}
     [ -f "$bin" ] || die "binary not found: $bin (set WARDEN_BINARY=...)"
@@ -58,7 +63,7 @@ resolve_binary() {
             log "  actual   $sha"
             log "  this package must not be published"
         else
-            die "binary is not the qualified RC.2 artifact
+            die "binary is not the pinned RC.14 candidate artifact
   expected $WARDEN_ARTIFACT_SHA256
   actual   $sha
 Set WARDEN_ALLOW_UNVERIFIED=1 only for a deliberately unqualified build."
@@ -103,6 +108,14 @@ stage_tree() {
 
     patch_unit "$REPO_ROOT/systemd/warden.service" \
         "$dest/usr/lib/systemd/system/warden.service"
+    patch_unit "$REPO_ROOT/systemd/warden-bpf.service" \
+        "$dest/usr/lib/systemd/system/warden-bpf.service"
+    patch_unit "$REPO_ROOT/systemd/warden-bpf.socket" \
+        "$dest/usr/lib/systemd/system/warden-bpf.socket"
+    patch_unit "$REPO_ROOT/systemd/warden-priv.service" \
+        "$dest/usr/lib/systemd/system/warden-priv.service"
+    patch_unit "$REPO_ROOT/systemd/warden-priv.socket" \
+        "$dest/usr/lib/systemd/system/warden-priv.socket"
     patch_unit "$REPO_ROOT/systemd/warden-tracefs.service" \
         "$dest/usr/lib/systemd/system/warden-tracefs.service"
     patch_unit "$REPO_ROOT/systemd/warden-deadman@.service" \

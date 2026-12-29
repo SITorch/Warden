@@ -227,8 +227,8 @@ struct TypeRecord {
     /// The third word of `struct btf_type`: a target/prototype type id for
     /// PTR/FUNC/FUNC_PROTO, a byte size for INT, linkage for VAR.
     data: u32,
-    /// Bytes after the 12-byte base type (params, members, array bounds, …).
-    extra: Vec<u8>,
+    /// R28-T1-05: Slice range into `RawBtf::type_section` instead of per-record `Vec<u8>`.
+    extra_range: std::ops::Range<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -280,8 +280,47 @@ impl std::fmt::Display for BtfReadError {
     }
 }
 
+/// R28-T1-05: Hard cap (64 MiB) for reading kernel BTF files to prevent OOM/DoS.
+const MAX_BTF_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// R28-T1-05: Bounded `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` regular-file reader
+/// for kernel BTF files.
+fn read_btf_bounded(path: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| format!("cannot open {path}: {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("cannot stat {path}: {e}"))?;
+    if !meta.file_type().is_file() {
+        return Err(format!("{path} is not a regular file"));
+    }
+    if meta.len() > MAX_BTF_FILE_BYTES {
+        return Err(format!(
+            "{path} exceeds maximum BTF size ({} > {MAX_BTF_FILE_BYTES} bytes)",
+            meta.len()
+        ));
+    }
+    let mut buf = Vec::with_capacity((meta.len() as usize).min(16 * 1024 * 1024));
+    let mut limited = file.take(MAX_BTF_FILE_BYTES + 1);
+    limited
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("cannot read {path}: {e}"))?;
+    if buf.len() as u64 > MAX_BTF_FILE_BYTES {
+        return Err(format!(
+            "{path} exceeded maximum BTF size ({MAX_BTF_FILE_BYTES} bytes) while reading"
+        ));
+    }
+    Ok(buf)
+}
+
 pub struct RawBtf {
     types: Vec<TypeRecord>,
+    type_section: Vec<u8>,
     strings: Vec<u8>,
 }
 
@@ -397,12 +436,13 @@ impl RawBtf {
                 kind,
                 vlen: vlen as u32,
                 data,
-                extra: bytes[at + 12..extra_end].to_vec(),
+                extra_range: (at + 12 - type_start)..(extra_end - type_start),
             });
             at = extra_end;
         }
         Ok(Self {
             types,
+            type_section: bytes[type_start..type_end].to_vec(),
             strings: bytes[str_start..str_end].to_vec(),
         })
     }
@@ -500,7 +540,8 @@ impl RawBtf {
                 proto.kind
             )));
         }
-        let param_type_ids = prototype_param_type_ids(&proto.extra, proto.vlen as usize);
+        let proto_extra = &self.type_section[proto.extra_range.clone()];
+        let param_type_ids = prototype_param_type_ids(proto_extra, proto.vlen as usize);
         let mut args = Vec::with_capacity(param_type_ids.len());
         for type_id in param_type_ids {
             args.push(self.observed_arg(type_id)?);
@@ -509,7 +550,7 @@ impl RawBtf {
             return Err(BtfReadError(format!(
                 "FUNC_PROTO {proto_id} declares {} params but has {} bytes of params",
                 proto.vlen,
-                proto.extra.len()
+                proto_extra.len()
             )));
         }
         Ok(ObservedSignature { proto_id, args })
@@ -690,7 +731,7 @@ pub fn select_inode_setattr_variant(btf: &RawBtf) -> Result<InodeSetattrVariant,
 /// the exact `lsm/inode_setattr` variant. Fails loudly if BTF is unreadable or
 /// has an unexpected signature.
 pub fn select_host_inode_setattr_variant(path: &str) -> Result<InodeSetattrVariant, String> {
-    let bytes = std::fs::read(path)
+    let bytes = read_btf_bounded(path)
         .map_err(|e| format!("cannot read kernel BTF {path} for inode_setattr selection: {e}"))?;
     let btf = RawBtf::parse(&bytes)
         .map_err(|e| format!("cannot parse kernel BTF {path} for inode_setattr selection: {e}"))?;
@@ -726,7 +767,7 @@ pub fn select_inode_setxattr_variant(btf: &RawBtf) -> Result<InodeSetxattrVarian
 }
 
 pub fn select_host_inode_setxattr_variant(path: &str) -> Result<InodeSetxattrVariant, String> {
-    let bytes = std::fs::read(path)
+    let bytes = read_btf_bounded(path)
         .map_err(|e| format!("cannot read kernel BTF {path} for inode_setxattr selection: {e}"))?;
     let btf = RawBtf::parse(&bytes)
         .map_err(|e| format!("cannot parse kernel BTF {path} for inode_setxattr selection: {e}"))?;
@@ -764,7 +805,7 @@ pub fn select_inode_removexattr_variant(btf: &RawBtf) -> Result<InodeRemovexattr
 pub fn select_host_inode_removexattr_variant(
     path: &str,
 ) -> Result<InodeRemovexattrVariant, String> {
-    let bytes = std::fs::read(path).map_err(|e| {
+    let bytes = read_btf_bounded(path).map_err(|e| {
         format!("cannot read kernel BTF {path} for inode_removexattr selection: {e}")
     })?;
     let btf = RawBtf::parse(&bytes).map_err(|e| {
@@ -810,7 +851,7 @@ pub fn select_bpf_variant(btf: &RawBtf) -> Result<BpfVariant, String> {
 }
 
 pub fn select_host_bpf_variant(path: &str) -> Result<BpfVariant, String> {
-    let bytes = std::fs::read(path)
+    let bytes = read_btf_bounded(path)
         .map_err(|e| format!("cannot read kernel BTF {path} for bpf selection: {e}"))?;
     let btf = RawBtf::parse(&bytes)
         .map_err(|e| format!("cannot parse kernel BTF {path} for bpf selection: {e}"))?;
@@ -834,41 +875,34 @@ pub fn check_against(btf: &RawBtf, hook: VolumeHook) -> HookCompatibility {
 /// order. A read/parse failure marks every hook UNKNOWN: the loader must not
 /// skip an attach because the file was momentarily unreadable, but doctor and
 /// the journal must say that no compatibility conclusion was reached.
-pub fn check_all(path: &str) -> Vec<HookCompatibility> {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) => {
-            let reason = format!("cannot read {path}: {e}");
-            return VolumeHook::ALL
-                .iter()
-                .map(|&hook| HookCompatibility {
-                    hook,
-                    status: Compatibility::Unknown,
-                    detail: reason.clone(),
-                    selected_prog: None,
-                })
-                .collect();
-        }
-    };
-    let btf = match RawBtf::parse(&bytes) {
-        Ok(b) => b,
-        Err(e) => {
-            let reason = format!("cannot parse {path}: {e}");
-            return VolumeHook::ALL
-                .iter()
-                .map(|&hook| HookCompatibility {
-                    hook,
-                    status: Compatibility::Unknown,
-                    detail: reason.clone(),
-                    selected_prog: None,
-                })
-                .collect();
-        }
-    };
+/// R28-T1-05: Load and parse host BTF once with bounded `O_NOFOLLOW` I/O so
+/// callers can reuse a single `RawBtf` across all preflight checks.
+pub fn load_host_btf(path: &str) -> Result<RawBtf, String> {
+    let bytes = read_btf_bounded(path)?;
+    RawBtf::parse(&bytes).map_err(|e| format!("cannot parse {path}: {e}"))
+}
+
+/// Check all six hooks against an already-parsed `RawBtf`.
+pub fn check_all_against(btf: &RawBtf) -> Vec<HookCompatibility> {
     VolumeHook::ALL
         .iter()
-        .map(|&hook| check_against(&btf, hook))
+        .map(|&hook| check_against(btf, hook))
         .collect()
+}
+
+pub fn check_all(path: &str) -> Vec<HookCompatibility> {
+    match load_host_btf(path) {
+        Ok(btf) => check_all_against(&btf),
+        Err(reason) => VolumeHook::ALL
+            .iter()
+            .map(|&hook| HookCompatibility {
+                hook,
+                status: Compatibility::Unknown,
+                detail: reason.clone(),
+                selected_prog: None,
+            })
+            .collect(),
+    }
 }
 
 /// Operator-facing one-line summary for `--doctor`.

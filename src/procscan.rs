@@ -97,13 +97,31 @@ pub struct ProcIdentity {
 
 impl ProcIdentity {
     /// Read every identity fact for `pid`, each one best-effort.
+    /// R21-T2-03: Bracket local `/proc/<pid>` reads with pre/post `starttime`
+    /// so PID recycling mid-read cannot produce a chimera identity.
     pub fn read(pid: u32) -> Self {
+        let st_before = crate::events::starttime_of(pid);
+        let comm = comm_of(pid);
+        let exe = exe_of(pid);
+        let uid = uid_of(pid);
+        let cgroup = cgroup_of(pid);
+        let st_after = crate::events::starttime_of(pid);
+        // R28-T3-07: Reject any pre/post starttime change including None -> Some spawn.
+        if st_before != st_after {
+            return Self {
+                pid,
+                comm: None,
+                exe: None,
+                uid: None,
+                cgroup: None,
+            };
+        }
         Self {
             pid,
-            comm: comm_of(pid),
-            exe: exe_of(pid),
-            uid: uid_of(pid),
-            cgroup: cgroup_of(pid),
+            comm,
+            exe,
+            uid,
+            cgroup,
         }
     }
 
@@ -544,11 +562,12 @@ pub fn resolve_protected_with(reader: &ProcReader, cfg: &Protect) -> Resolution 
 
     for pid in all_pids() {
         let pre_st = starttime_of(pid);
+        let mut candidate_targets: Vec<usize> = Vec::new();
         let (immune, tripwire_hit) = if by_identity {
             let id = ProcIdentity::read(pid);
             for (i, t) in cfg.targets.iter().enumerate() {
                 if t.matches(&id) {
-                    matched_target[i] = true;
+                    candidate_targets.push(i);
                 }
             }
             (cfg.grants_immunity(&id), cfg.matches_tripwire(&id))
@@ -566,6 +585,10 @@ pub fn resolve_protected_with(reader: &ProcReader, cfg: &Protect) -> Resolution 
             };
             if immune && same_task {
                 protected.insert(pid, pre_st);
+                // R34-T2-03: Mark targets matched only after PID-reuse verification succeeds.
+                for i in candidate_targets {
+                    matched_target[i] = true;
+                }
             }
             if tripwire_hit && (same_task || post_st.is_none()) {
                 tripwire.insert(pid, post_st.or(pre_st));
@@ -618,10 +641,13 @@ fn resolve_protected_brokered(reader: &ProcReader, cfg: &Protect) -> Resolution 
             continue;
         }
         let id = ProcIdentity::from_metadata(&meta);
+        // R35-T2-01: Buffer candidate targets and mark matched_target[i] only
+        // once meta.starttime.is_some() confirms same-task immunity (parity with resolve_protected_with).
+        let mut candidate_targets: Vec<usize> = Vec::new();
         let (immune, tripwire_hit) = if by_identity {
             for (i, t) in cfg.targets.iter().enumerate() {
                 if t.matches(&id) {
-                    matched_target[i] = true;
+                    candidate_targets.push(i);
                 }
             }
             (cfg.grants_immunity(&id), cfg.matches_tripwire(&id))
@@ -638,6 +664,9 @@ fn resolve_protected_brokered(reader: &ProcReader, cfg: &Protect) -> Resolution 
             let start = meta.starttime;
             let same_task = start.is_some();
             if immune && same_task {
+                for i in candidate_targets {
+                    matched_target[i] = true;
+                }
                 protected.insert(pid, start);
             }
             if tripwire_hit && (same_task || start.is_none()) {

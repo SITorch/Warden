@@ -73,6 +73,9 @@ def check_hash(value: str, label: str, version: str, errors: list[str]) -> None:
 
 def main() -> int:
     errors: list[str] = []
+    if not CARGO.is_file():
+        print(f"ERROR: {CARGO.relative_to(ROOT)} is missing", file=sys.stderr)
+        return 1
     if not LEDGER.is_file():
         print(f"ERROR: {LEDGER.relative_to(ROOT)} is missing", file=sys.stderr)
         return 1
@@ -143,6 +146,14 @@ def main() -> int:
             r"object SHA-256\s+`?([0-9a-f]{64})`?", prq, re.MULTILINE
         )
         prq_status = re.search(r"status=`([A-Z_]+)", prq)
+
+        # R42-T3-01: Fail closed when required PRQ_05 fields are missing or malformed.
+        if prq_version is None:
+            errors.append("PRQ_05 is missing a parseable `version warden <ver>` line")
+        if prq_artifact is None:
+            errors.append("PRQ_05 is missing a parseable `artifact <64-hex>` line")
+        if prq_object is None:
+            errors.append("PRQ_05 is missing a parseable `object SHA-256 <64-hex>` line")
 
         if prq_version and prq_version.group(1) != version:
             errors.append(

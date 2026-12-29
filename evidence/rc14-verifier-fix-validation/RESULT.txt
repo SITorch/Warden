@@ -1,0 +1,11 @@
+scope=focused verifier-fix validation on the rebuilt rc.14 object; full five-kernel matrix NOT_RUN on this object
+artifact=8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
+object=78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90
+guests=w-fix-deb13 (Debian 13, 6.12.122+deb13-amd64), w-fix-rocky9 (Rocky Linux 9.9, 5.14.0-741.38.1.el9_9.x86_64)
+disposable_vms_deleted_after_run=true
+xdp_cgroup_privileged.deb13=PASS (1 passed; 0 failed)
+xdp_cgroup_privileged.rocky9=PASS (1 passed; 0 failed)
+preopened_fd_guard.deb13=PASS (1 passed; 0 failed)
+preopened_fd_guard.rocky9=PASS (1 passed; 0 failed)
+full_five_kernel_matrix=NOT_RUN
+overall_qualification=NOT_QUALIFIED

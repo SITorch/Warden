@@ -2,7 +2,8 @@
 # `warden-bpf.service` broker. This file is NOT installed active by default.
 #
 # Prerequisites (all must be true before enabling):
-#   1. systemd/warden-bpf.service is installed in /etc/systemd/system.
+#   1. systemd/warden-bpf.service and systemd/warden-bpf.socket are installed
+#      in /etc/systemd/system.
 #   2. /etc/warden/broker-ids.env exists with the numeric warden account IDs
 #      (the installer writes it when running as root).
 #   3. The broker path has passed live qualification on the target kernel; the

@@ -246,7 +246,30 @@ pub fn parse_proc_net_unix(content: &str, netns_ino: u64) -> Vec<LinuxSocketReco
         if inode == 0 {
             continue;
         }
-        let path = if cols.len() >= 8 { cols[7] } else { "" };
+        // R24-T2-04 / R32-T2-07: Slice the original line after the 7th whitespace-delimited
+        // column so consecutive spaces/tabs inside AF_UNIX socket paths are preserved verbatim.
+        let path: &str = {
+            let bytes = line.as_bytes();
+            let mut idx = 0usize;
+            let mut col = 0usize;
+            while idx < bytes.len() && col < 7 {
+                while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                    idx += 1;
+                }
+                while idx < bytes.len() && !bytes[idx].is_ascii_whitespace() {
+                    idx += 1;
+                }
+                col += 1;
+            }
+            if col == 7 {
+                while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+                    idx += 1;
+                }
+                line[idx..].trim_end_matches(['\r', '\n'])
+            } else {
+                ""
+            }
+        };
         let is_abstract = path.starts_with('@');
         // Flags 0x10000 = __SO_ACCEPTCON (listening) or state 01 (SS_UNCONNECTED) with path
         let is_listening = (flags & 0x0001_0000) != 0 || (state == 1 && !path.is_empty());
@@ -332,12 +355,17 @@ pub fn classify_socket_fd_sharing(
         let first = &holders[0];
         let known_uids: BTreeSet<u32> = holders.iter().filter_map(|h| h.uid).collect();
         let cross_uid = known_uids.len() > 1;
-        let cross_pidns = holders.iter().any(|h| {
-            h.namespaces.pidns_ino.is_some() && h.namespaces.pidns_ino != first.namespaces.pidns_ino
-        });
-        let cross_netns = holders.iter().any(|h| {
-            h.namespaces.netns_ino.is_some() && h.namespaces.netns_ino != first.namespaces.netns_ino
-        });
+        // R38-T2-06: Order-independent cross-namespace detection via BTreeSet of known inodes.
+        let known_pidns: BTreeSet<u64> = holders
+            .iter()
+            .filter_map(|h| h.namespaces.pidns_ino)
+            .collect();
+        let known_netns: BTreeSet<u64> = holders
+            .iter()
+            .filter_map(|h| h.namespaces.netns_ino)
+            .collect();
+        let cross_pidns = known_pidns.len() > 1;
+        let cross_netns = known_netns.len() > 1;
 
         // Check if every holder belongs to one connected parent/child lineage (or shares same ppid).
         // WRD-29 & W8-M25: Require ALL holders to have known ppid and belong to a single
@@ -392,7 +420,8 @@ pub struct SocketCoverageSnapshot {
 #[derive(Debug, Default)]
 pub struct SocketCoverageMonitor {
     baseline_inodes: BTreeSet<(SocketFamily, u64, u64)>,
-    reported_keys: BTreeSet<String>,
+    reported_keys: std::collections::HashSet<String>,
+    reported_order: std::collections::VecDeque<String>,
     initialized: bool,
 }
 
@@ -414,6 +443,7 @@ impl SocketCoverageMonitor {
                 .insert((s.family, s.netns_ino, s.inode));
         }
         self.reported_keys.clear();
+        self.reported_order.clear();
         self.initialized = true;
     }
 
@@ -468,21 +498,23 @@ impl SocketCoverageMonitor {
                         ),
                     )),
                     SocketFamily::Unix if sock.is_abstract_unix && sock.is_listening => {
-                        // W8-M25: Gate abstract UNIX exemptions on verified privileged/system
-                        // owner UID (0 or system UID < 1000) rather than path prefix alone,
-                        // preventing unprivileged local users from hiding behind `@/run/systemd/`.
-                        let owner_uid = primary_holder.and_then(|h| h.uid);
-                        let is_system_owner = match owner_uid {
-                            Some(0) => true,
-                            Some(u)
-                                if u < 1000
-                                    && (sock.descriptor.starts_with("@/org/freedesktop/")
-                                        || sock.descriptor.starts_with("@/tmp/.X11-unix/")) =>
-                            {
-                                true
-                            }
-                            _ => false,
-                        };
+                        // W8-M25 + R24-T2-04: Require ALL discovered holders (non-empty) to be
+                        // verified privileged/system UIDs rather than checking only holders.first()
+                        // (which could let a higher-PID root co-holder mask an unprivileged holder).
+                        let sock_holders = attr.map(|a| a.holders.as_slice()).unwrap_or(&[]);
+                        let all_holders_system = !sock_holders.is_empty()
+                            && sock_holders.iter().all(|h| match h.uid {
+                                Some(0) => true,
+                                Some(u)
+                                    if u < 1000
+                                        && (sock.descriptor.starts_with("@/org/freedesktop/")
+                                            || sock.descriptor.starts_with("@/tmp/.X11-unix/")) =>
+                                {
+                                    true
+                                }
+                                _ => false,
+                            });
+                        let is_system_owner = all_holders_system;
                         let benign_prefix = sock.descriptor.starts_with("@/tmp/.X11-unix/")
                             || sock.descriptor.starts_with("@/org/freedesktop/")
                             || sock.descriptor.starts_with("@/run/systemd/");
@@ -638,10 +670,20 @@ impl SocketCoverageMonitor {
         if self.reported_keys.contains(key) {
             return false;
         }
-        if self.reported_keys.len() >= MAX_REPORTED_KEYS {
-            let _ = self.reported_keys.pop_first();
+        while self.reported_keys.len() >= MAX_REPORTED_KEYS {
+            if let Some(oldest) = self.reported_order.pop_front() {
+                self.reported_keys.remove(&oldest);
+            } else {
+                break;
+            }
         }
-        self.reported_keys.insert(key.to_string())
+        let owned = key.to_string();
+        if self.reported_keys.insert(owned.clone()) {
+            self.reported_order.push_back(owned);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -710,6 +752,10 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
     let mut inode_holders: BTreeMap<u64, Vec<SocketHolder>> = BTreeMap::new();
 
     let Ok(proc_dir) = std::fs::read_dir("/proc") else {
+        // R41-T2-08: Fail visibly on /proc enumeration error instead of returning a clean empty snapshot.
+        snap.coverage_truncated = true;
+        snap.truncated_reasons
+            .push("proc_read_dir_failed".to_string());
         return snap;
     };
 
@@ -733,12 +779,36 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
         pids_to_scan.rotate_left(start);
         pids_to_scan.truncate(MAX_PROCS_SCANNED);
     }
+    // R24-T2-02: Enforce strict wall-clock (250ms) and read_link syscall (32,768)
+    // budgets plus bounded /proc file reads so socket coverage scans can never
+    // starve the main ringbuf event loop.
+    const MAX_SCAN_WALL: std::time::Duration = std::time::Duration::from_millis(250);
+    const MAX_TOTAL_READLINKS: usize = 32_768;
+    const MAX_PROC_FILE_BYTES: u64 = 65_536;
+    let read_proc_bounded = |path: &str| -> Option<String> {
+        use std::io::Read;
+        let f = std::fs::File::open(path).ok()?;
+        let mut buf = Vec::with_capacity(1024);
+        f.take(MAX_PROC_FILE_BYTES).read_to_end(&mut buf).ok()?;
+        Some(String::from_utf8_lossy(&buf).into_owned())
+    };
+    let scan_started = std::time::Instant::now();
+    let mut total_readlinks = 0usize;
+    let mut budget_hit_reason: Option<&'static str> = None;
     let mut fd_cap_hits = 0usize;
     let mut netns_capped = false;
     let mut inodes_capped = false;
     let mut holders_capped = false;
     let mut total_holders = 0usize;
     for pid in pids_to_scan {
+        if scan_started.elapsed() >= MAX_SCAN_WALL {
+            budget_hit_reason = Some("wall_budget_exceeded:250ms");
+            break;
+        }
+        if total_readlinks >= MAX_TOTAL_READLINKS {
+            budget_hit_reason = Some("readlink_budget_exceeded:32768");
+            break;
+        }
         let ns = read_ns_tuple(pid);
         if let Some(netns) = ns.netns_ino {
             if let Some(cands) = netns_rep_pids.get_mut(&netns) {
@@ -770,6 +840,11 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
             let Ok(fe) = fd_ent else {
                 continue;
             };
+            if total_readlinks >= MAX_TOTAL_READLINKS {
+                budget_hit_reason = Some("readlink_budget_exceeded:32768");
+                break;
+            }
+            total_readlinks += 1;
             if let Ok(target) = std::fs::read_link(fe.path()) {
                 if let Some(ino) = target.to_str().and_then(parse_socket_fd_link) {
                     *sock_counts.entry(ino).or_insert(0) += 1;
@@ -791,24 +866,21 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
                 s[..end].to_string()
             }
         };
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        let comm = read_proc_bounded(&format!("/proc/{pid}/comm"))
             .map(|s| bound_str(s.trim().to_string(), 64))
-            .unwrap_or_else(|_| "unknown".to_string());
-        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+            .unwrap_or_else(|| "unknown".to_string());
+        let status = read_proc_bounded(&format!("/proc/{pid}/status")).unwrap_or_default();
         let (uid, ppid) = parse_status_uid_ppid(&status);
-        let starttime = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .ok()
-            .and_then(|s| parse_starttime(&s));
+        let starttime =
+            read_proc_bounded(&format!("/proc/{pid}/stat")).and_then(|s| parse_starttime(&s));
         let exe = std::fs::read_link(format!("/proc/{pid}/exe"))
             .ok()
             .and_then(|p| p.to_str().map(|s| bound_str(s.to_string(), 512)));
-        let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
-            .ok()
-            .and_then(|s| {
-                s.lines()
-                    .next()
-                    .map(|l| bound_str(l.trim().to_string(), 512))
-            });
+        let cgroup = read_proc_bounded(&format!("/proc/{pid}/cgroup")).and_then(|s| {
+            s.lines()
+                .next()
+                .map(|l| bound_str(l.trim().to_string(), 512))
+        });
 
         for (ino, fd_count) in sock_counts {
             if !inode_holders.contains_key(&ino) && inode_holders.len() >= MAX_TRACKED_SOCKET_INODES
@@ -835,6 +907,10 @@ pub fn collect_live_socket_coverage() -> SocketCoverageSnapshot {
         }
     }
 
+    if let Some(reason) = budget_hit_reason {
+        snap.coverage_truncated = true;
+        snap.truncated_reasons.push(reason.to_string());
+    }
     if fd_cap_hits > 0 {
         snap.coverage_truncated = true;
         snap.truncated_reasons.push(format!(
@@ -1070,5 +1146,23 @@ mod tests {
                 && f.severity == Severity::Critical));
         // Second identical tick deduplicates cleanly
         assert!(mon.compare(&cur, 200_000).is_empty());
+    }
+
+    #[test]
+    fn wave6_socket_coverage_evicts_oldest_not_lex_smallest() {
+        let mut mon = SocketCoverageMonitor::new();
+        assert!(mon.admit_dedup("zzz_first_inserted"));
+        assert!(mon.admit_dedup("aaa_second_inserted"));
+        for i in 0..MAX_REPORTED_KEYS {
+            mon.admit_dedup(&format!("mid_{i:05}"));
+        }
+        assert!(
+            !mon.reported_keys.contains("zzz_first_inserted"),
+            "oldest inserted key must be evicted first"
+        );
+        assert!(
+            !mon.reported_keys.contains("aaa_second_inserted"),
+            "second oldest inserted key must be evicted second"
+        );
     }
 }

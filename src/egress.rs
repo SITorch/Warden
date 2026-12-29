@@ -180,6 +180,140 @@ impl LpmV6KeySpec {
     }
 }
 
+/// R30-T1-01: Exact-match hash key mirroring `struct warden_lpm_v4_key` for
+/// `egress_cov_v4` covering-prefix lookups.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LpmV4HashKey {
+    pub prefix_len: u32,
+    pub data: LpmV4Data,
+}
+
+// SAFETY: Plain #[repr(C)] POD with no padding (4 + 8 + 4 = 16 bytes).
+unsafe impl aya::Pod for LpmV4HashKey {}
+
+/// R30-T1-01: Exact-match hash key mirroring `struct warden_lpm_v6_key` for
+/// `egress_cov_v6` covering-prefix lookups.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LpmV6HashKey {
+    pub prefix_len: u32,
+    pub data: LpmV6Data,
+}
+
+// SAFETY: Plain #[repr(C)] POD with no padding (4 + 8 + 16 = 28 bytes).
+unsafe impl aya::Pod for LpmV6HashKey {}
+
+impl LpmV4KeySpec {
+    pub fn to_hash_key(&self) -> LpmV4HashKey {
+        LpmV4HashKey {
+            prefix_len: self.prefix_len,
+            data: self.data,
+        }
+    }
+}
+
+impl LpmV6KeySpec {
+    pub fn to_hash_key(&self) -> LpmV6HashKey {
+        LpmV6HashKey {
+            prefix_len: self.prefix_len,
+            data: self.data,
+        }
+    }
+}
+
+/// R30-T1-01: Synchronized wrapper pairing `egress_lpm_v4` with exact-match
+/// `egress_cov_v4` so every insert/remove keeps covering-prefix fallback intact.
+pub struct MirroredEgressLpmV4 {
+    pub trie: LpmTrie<MapData, LpmV4Data, LpmRule>,
+    pub cov: HashMap<MapData, LpmV4HashKey, LpmRule>,
+}
+
+impl EgressLpmV4Map for MirroredEgressLpmV4 {
+    fn entries(&self) -> anyhow::Result<BTreeMap<LpmV4KeySpec, LpmRule>> {
+        EgressLpmV4Map::entries(&self.trie)
+    }
+
+    fn insert(&mut self, key: &LpmV4KeySpec, value: &LpmRule) -> anyhow::Result<()> {
+        let hk = key.to_hash_key();
+        let prev = self.cov.get(&hk, 0).ok();
+        self.cov
+            .insert(hk, *value, 0)
+            .map_err(|e| anyhow::anyhow!("could not insert egress_cov_v4 rule {key:?}: {e}"))?;
+        if let Err(e) = EgressLpmV4Map::insert(&mut self.trie, key, value) {
+            match prev {
+                Some(old) => {
+                    let _ = self.cov.insert(hk, old, 0);
+                }
+                None => {
+                    let _ = self.cov.remove(&hk);
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, key: &LpmV4KeySpec) -> anyhow::Result<()> {
+        let hk = key.to_hash_key();
+        let trie_res = EgressLpmV4Map::remove(&mut self.trie, key);
+        let cov_res = match self.cov.remove(&hk) {
+            Ok(()) | Err(aya::maps::MapError::KeyNotFound) => Ok(()),
+            Err(e) => Err(anyhow::anyhow!(
+                "could not remove egress_cov_v4 rule {key:?}: {e}"
+            )),
+        };
+        trie_res?;
+        cov_res
+    }
+}
+
+/// R30-T1-01: Synchronized wrapper pairing `egress_lpm_v6` with exact-match
+/// `egress_cov_v6`.
+pub struct MirroredEgressLpmV6 {
+    pub trie: LpmTrie<MapData, LpmV6Data, LpmRule>,
+    pub cov: HashMap<MapData, LpmV6HashKey, LpmRule>,
+}
+
+impl EgressLpmV6Map for MirroredEgressLpmV6 {
+    fn entries(&self) -> anyhow::Result<BTreeMap<LpmV6KeySpec, LpmRule>> {
+        EgressLpmV6Map::entries(&self.trie)
+    }
+
+    fn insert(&mut self, key: &LpmV6KeySpec, value: &LpmRule) -> anyhow::Result<()> {
+        let hk = key.to_hash_key();
+        let prev = self.cov.get(&hk, 0).ok();
+        self.cov
+            .insert(hk, *value, 0)
+            .map_err(|e| anyhow::anyhow!("could not insert egress_cov_v6 rule {key:?}: {e}"))?;
+        if let Err(e) = EgressLpmV6Map::insert(&mut self.trie, key, value) {
+            match prev {
+                Some(old) => {
+                    let _ = self.cov.insert(hk, old, 0);
+                }
+                None => {
+                    let _ = self.cov.remove(&hk);
+                }
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, key: &LpmV6KeySpec) -> anyhow::Result<()> {
+        let hk = key.to_hash_key();
+        let trie_res = EgressLpmV6Map::remove(&mut self.trie, key);
+        let cov_res = match self.cov.remove(&hk) {
+            Ok(()) | Err(aya::maps::MapError::KeyNotFound) => Ok(()),
+            Err(e) => Err(anyhow::anyhow!(
+                "could not remove egress_cov_v6 rule {key:?}: {e}"
+            )),
+        };
+        trie_res?;
+        cov_res
+    }
+}
+
 /// Typed read/write interface over `egress_lpm_v4`.
 pub trait EgressLpmV4Map {
     fn entries(&self) -> anyhow::Result<BTreeMap<LpmV4KeySpec, LpmRule>>;
@@ -810,21 +944,12 @@ impl EgressPolicy {
                 return Err(e);
             }
         };
-        let actually_present: Vec<EgressKey> = present
-            .iter()
-            .filter(|(_, v)| v.generation != u32::MAX)
-            .map(|(k, _)| *k)
-            .collect();
-
-        let mut touched: Vec<EgressKey> = actually_present.clone();
-        for k in desired.keys() {
-            if present.get(k).is_some_and(|v| v.generation == u32::MAX) {
-                continue;
-            }
-            if !touched.contains(k) {
-                touched.push(*k);
-            }
-        }
+        let _ = &snapshot;
+        // R41-T1-02: Journal only keys actually removed, overwritten, or inserted
+        // so rollback restores live non-u32::MAX entries (including dynamic
+        // quarantine rules) and never fails removing keys that were never inserted.
+        let mut removed_entries: Vec<(EgressKey, EgressRule)> = Vec::new();
+        let mut mutated_desired: Vec<(EgressKey, Option<EgressRule>)> = Vec::new();
 
         let mut failed: Option<anyhow::Error> = None;
         for (k, v) in &present {
@@ -832,9 +957,12 @@ impl EgressPolicy {
             if v.generation == u32::MAX {
                 continue;
             }
-            if !desired.contains_key(k) && map.remove(k).is_err() {
-                failed = Some(anyhow::anyhow!("could not remove stale egress rule {k:?}"));
-                break;
+            if !desired.contains_key(k) {
+                if map.remove(k).is_err() {
+                    failed = Some(anyhow::anyhow!("could not remove stale egress rule {k:?}"));
+                    break;
+                }
+                removed_entries.push((*k, *v));
             }
         }
         let mut stats_note: Option<anyhow::Error> = None;
@@ -844,6 +972,7 @@ impl EgressPolicy {
                 if present.get(k).is_some_and(|pv| pv.generation == u32::MAX) {
                     continue;
                 }
+                let prev_val = present.get(k).copied();
                 if map.insert(k, v).is_err() {
                     // Exactly once, at the refusal itself: no later rollback
                     // step may inflate this count with its own bookkeeping.
@@ -853,35 +982,58 @@ impl EgressPolicy {
                     ));
                     break;
                 }
+                mutated_desired.push((*k, prev_val));
             }
         }
 
         if let Some(err) = failed {
-            // Best-effort rollback to the pre-call snapshot. Every key we might
-            // have changed is in `touched`; restore old rules, remove new ones.
-            let mut rollback_ok = true;
-            // RC7-069: Never remove or overwrite active host-containment lifelines
-            // (`generation == u32::MAX`) during policy apply rollback.
-            let live_lifelines: std::collections::BTreeSet<EgressKey> = map
-                .entries()
-                .unwrap_or_default()
-                .into_iter()
+            // R41-T1-01: Seed live_lifelines from `present` and fail closed
+            // (abort destructive rollback loops) if refreshing `map.entries()` fails.
+            let mut live_lifelines: std::collections::BTreeSet<EgressKey> = present
+                .iter()
                 .filter(|(_, v)| v.generation == u32::MAX)
-                .map(|(k, _)| k)
+                .map(|(k, _)| *k)
                 .collect();
-            for k in &touched {
-                if live_lifelines.contains(k) {
-                    continue;
+            let mut rollback_ok = true;
+            match map.entries() {
+                Ok(live_entries) => {
+                    for (k, v) in live_entries {
+                        if v.generation == u32::MAX {
+                            live_lifelines.insert(k);
+                        }
+                    }
+                    // Undo inserted/overwritten desired keys in reverse order.
+                    for (k, prev_val) in mutated_desired.iter().rev() {
+                        if live_lifelines.contains(k) {
+                            continue;
+                        }
+                        match prev_val {
+                            Some(old_rule) => {
+                                if map.insert(k, old_rule).is_err() {
+                                    rollback_ok = false;
+                                }
+                            }
+                            None => {
+                                if map.remove(k).is_err() {
+                                    rollback_ok = false;
+                                }
+                            }
+                        }
+                    }
+                    // Restore removed live non-u32::MAX entries (static + dynamic quarantine).
+                    for (k, old_rule) in removed_entries.iter().rev() {
+                        if live_lifelines.contains(k) {
+                            continue;
+                        }
+                        if map.insert(k, old_rule).is_err() {
+                            rollback_ok = false;
+                        }
+                    }
                 }
-                if map.remove(k).is_err() {
-                    rollback_ok = false;
-                }
-            }
-            for (k, v) in &snapshot {
-                if live_lifelines.contains(k) {
-                    continue;
-                }
-                if map.insert(k, v).is_err() {
+                Err(refresh_err) => {
+                    log::error!(
+                        "egress: endpoint:self_degraded: map.entries() failed during policy rollback ({refresh_err}); aborting destructive rollback to protect u32::MAX lifelines"
+                    );
                     rollback_ok = false;
                 }
             }
@@ -1059,17 +1211,71 @@ impl LpmPolicyState {
     )> {
         let mut v4 = BTreeMap::new();
         let mut v6 = BTreeMap::new();
+        // R29-T1-01: Merge or reject same-prefix LPM collisions instead of silently
+        // overwriting an earlier broader DENY with a narrower DENY or ALLOW.
+        let merge_same_prefix = |prev: LpmRule,
+                                 next: LpmRule,
+                                 label: &str|
+         -> anyhow::Result<LpmRule> {
+            if prev.deny == next.deny
+                && prev.port == next.port
+                && prev.proto == next.proto
+                && prev.pkt_enforce == next.pkt_enforce
+            {
+                return Ok(next);
+            }
+            if prev.deny == 1 && next.deny == 1 {
+                let prev_subsumes = (prev.port == 0 || prev.port == next.port)
+                    && (prev.proto == 0 || prev.proto == next.proto)
+                    && prev.pkt_enforce >= next.pkt_enforce;
+                if prev_subsumes {
+                    return Ok(prev);
+                }
+                let next_subsumes = (next.port == 0 || next.port == prev.port)
+                    && (next.proto == 0 || next.proto == prev.proto)
+                    && next.pkt_enforce >= prev.pkt_enforce;
+                if next_subsumes {
+                    return Ok(next);
+                }
+                anyhow::bail!("incompatible duplicate static {label} DENY rules on same prefix");
+            }
+            if prev.deny == 0 && next.deny == 0 {
+                let prev_subsumes = (prev.port == 0 || prev.port == next.port)
+                    && (prev.proto == 0 || prev.proto == next.proto);
+                if prev_subsumes {
+                    return Ok(prev);
+                }
+                let next_subsumes = (next.port == 0 || next.port == prev.port)
+                    && (next.proto == 0 || next.proto == prev.proto);
+                if next_subsumes {
+                    return Ok(next);
+                }
+                anyhow::bail!("incompatible duplicate static {label} ALLOW rules on same prefix");
+            }
+            anyhow::bail!("conflicting static {label} ALLOW and DENY rules on same prefix");
+        };
+        let mut explicit_v4_keys = std::collections::BTreeSet::new();
+        let mut mirrored_v4: Vec<(LpmV4KeySpec, LpmRule)> = Vec::new();
         for rule in rules {
             match rule.compile(generation, 0, resolve_cgroup)? {
                 (CompiledLpmKey::V4(k), v) => {
-                    v4.insert(k, v);
+                    explicit_v4_keys.insert(k);
+                    if let Some(&prev) = v4.get(&k) {
+                        let merged = merge_same_prefix(prev, v, "IPv4 CIDR")?;
+                        v4.insert(k, merged);
+                    } else {
+                        v4.insert(k, v);
+                    }
                 }
                 (CompiledLpmKey::V6(k), v) => {
-                    // H-10: If an IPv6 rule has prefix <= 96 and covers the IPv4-mapped
-                    // range `::ffff:0:0/96` (notably `::/0`), also mirror a wildcard
-                    // IPv4 rule when no more-specific/explicit IPv4 rule already exists
-                    // so dual-stack mapped sockets (normalized to AF_INET in-kernel)
-                    // cannot bypass a blanket IPv6 deny/allow rule.
+                    if let Some(&prev) = v6.get(&k) {
+                        let merged = merge_same_prefix(prev, v, "IPv6 CIDR")?;
+                        v6.insert(k, merged);
+                    } else {
+                        v6.insert(k, v);
+                    }
+                    // H-10 + R29-T1-01: Defer ::/0 / ::ffff:0:0/96 mirroring until after
+                    // all explicit rules are collected, and reconcile conflicts cleanly.
                     let v6_pfx = k.prefix_len.saturating_sub(64);
                     if v6_pfx <= 96 {
                         let mapped_prefix = Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0, 0);
@@ -1082,11 +1288,21 @@ impl LpmPolicyState {
                                     addr: [0, 0, 0, 0],
                                 },
                             };
-                            v4.entry(v4_key).or_insert(v);
+                            mirrored_v4.push((v4_key, v));
                         }
                     }
-                    v6.insert(k, v);
                 }
+            }
+        }
+        for (v4_key, v) in mirrored_v4 {
+            if explicit_v4_keys.contains(&v4_key) {
+                continue;
+            }
+            if let Some(&prev) = v4.get(&v4_key) {
+                let merged = merge_same_prefix(prev, v, "IPv4-mirrored-from-IPv6 CIDR")?;
+                v4.insert(v4_key, merged);
+            } else {
+                v4.insert(v4_key, v);
             }
         }
         // FINDING-002: Prevent overlapping static CIDR rules from silently
@@ -1179,6 +1395,21 @@ impl LpmPolicyState {
         let live_v4 = map4.entries()?;
         let live_v6 = map6.entries()?;
 
+        // R17-T1-01: Build protected u32::MAX key sets from the LIVE kernel BPF
+        // maps (not only in-memory `snap_v4`/`snap_v6`), because `containment.rs`
+        // writes u32::MAX lifelines and catch-all DENY rules directly into the
+        // kernel maps bypassing `LpmPolicyState`.
+        let protected_v4: std::collections::BTreeSet<LpmV4KeySpec> = live_v4
+            .iter()
+            .filter(|(_, v)| v.generation == u32::MAX)
+            .map(|(k, _)| *k)
+            .collect();
+        let protected_v6: std::collections::BTreeSet<LpmV6KeySpec> = live_v6
+            .iter()
+            .filter(|(_, v)| v.generation == u32::MAX)
+            .map(|(k, _)| *k)
+            .collect();
+
         let mut fail: Option<anyhow::Error> = None;
         let mut stats_note: Option<anyhow::Error> = None;
 
@@ -1187,8 +1418,14 @@ impl LpmPolicyState {
         // remove() on uninserted keys (ENOENT) and never drops dynamic TTL rules.
         let mut inserted_v4: Vec<LpmV4KeySpec> = Vec::new();
         let mut inserted_v6: Vec<LpmV6KeySpec> = Vec::new();
+        let mut removed_static_v4: Vec<(LpmV4KeySpec, LpmRule)> = Vec::new();
+        let mut removed_static_v6: Vec<(LpmV6KeySpec, LpmRule)> = Vec::new();
         let mut evicted_dyn_v4: Vec<(LpmV4KeySpec, LpmRule)> = Vec::new();
         let mut evicted_dyn_v6: Vec<(LpmV6KeySpec, LpmRule)> = Vec::new();
+        // R37-T2-03: Snapshot active dynamic TTL entries overwritten by static inserts
+        // so rollback restores them instead of deleting them via `!snap_v4.contains_key(k)`.
+        let mut overwritten_dyn_v4: Vec<(LpmV4KeySpec, LpmRule)> = Vec::new();
+        let mut overwritten_dyn_v6: Vec<(LpmV6KeySpec, LpmRule)> = Vec::new();
 
         // Preserve non-static runtime rules (`expires_ns != 0`) EXCEPT those
         // shadowed by a broader permanent wildcard DENY rule (SEC-03, mirroring
@@ -1199,7 +1436,12 @@ impl LpmPolicyState {
             }
             let shadowed_by_perm_deny = v.expires_ns != 0
                 && desired_v4.iter().any(|(dk, dv)| {
-                    dv.deny == 1 && dv.expires_ns == 0 && lpm_v4_key_covers(dk, k, false)
+                    dv.deny == 1
+                        && dv.expires_ns == 0
+                        && lpm_v4_key_covers(dk, k, false)
+                        && (dv.port == 0 || dv.port == v.port)
+                        && (dv.proto == 0 || dv.proto == v.proto)
+                        && dv.pkt_enforce >= v.pkt_enforce
                 });
             if (v.expires_ns == 0 && !desired_v4.contains_key(k)) || shadowed_by_perm_deny {
                 if map4.remove(k).is_err() {
@@ -1208,6 +1450,8 @@ impl LpmPolicyState {
                 }
                 if v.expires_ns != 0 {
                     evicted_dyn_v4.push((*k, *v));
+                } else {
+                    removed_static_v4.push((*k, *v));
                 }
             }
         }
@@ -1218,7 +1462,12 @@ impl LpmPolicyState {
                 }
                 let shadowed_by_perm_deny = v.expires_ns != 0
                     && desired_v6.iter().any(|(dk, dv)| {
-                        dv.deny == 1 && dv.expires_ns == 0 && lpm_v6_key_covers(dk, k, false)
+                        dv.deny == 1
+                            && dv.expires_ns == 0
+                            && lpm_v6_key_covers(dk, k, false)
+                            && (dv.port == 0 || dv.port == v.port)
+                            && (dv.proto == 0 || dv.proto == v.proto)
+                            && dv.pkt_enforce >= v.pkt_enforce
                     });
                 if (v.expires_ns == 0 && !desired_v6.contains_key(k)) || shadowed_by_perm_deny {
                     if map6.remove(k).is_err() {
@@ -1227,17 +1476,21 @@ impl LpmPolicyState {
                     }
                     if v.expires_ns != 0 {
                         evicted_dyn_v6.push((*k, *v));
+                    } else {
+                        removed_static_v6.push((*k, *v));
                     }
                 }
             }
         }
-        // W8-H08: Ensure dynamic pins/quarantine entries (expires_ns != 0) cannot
-        // exhaust EGRESS_LPM_MAX and cause static SIGHUP CIDR updates to fail with E2BIG.
+        // W8-H08 + R29-T1-04: Ensure dynamic pins/quarantine entries (expires_ns != 0)
+        // cannot exhaust EGRESS_LPM_MAX, using O(log N) BTreeSet lookup instead of O(N^2).
         if fail.is_none() {
             if let Ok(cur_v4) = map4.entries() {
+                let cur_v4_keys: std::collections::BTreeSet<LpmV4KeySpec> =
+                    cur_v4.keys().copied().collect();
                 let new_needed = desired_v4
                     .keys()
-                    .filter(|dk| !cur_v4.iter().any(|(ck, _)| ck == *dk))
+                    .filter(|dk| !cur_v4_keys.contains(*dk))
                     .count();
                 if cur_v4.len().saturating_add(new_needed) > EGRESS_LPM_MAX {
                     let overflow = cur_v4.len().saturating_add(new_needed) - EGRESS_LPM_MAX;
@@ -1259,9 +1512,11 @@ impl LpmPolicyState {
                 }
             }
             if let Ok(cur_v6) = map6.entries() {
+                let cur_v6_keys: std::collections::BTreeSet<LpmV6KeySpec> =
+                    cur_v6.keys().copied().collect();
                 let new_needed = desired_v6
                     .keys()
-                    .filter(|dk| !cur_v6.iter().any(|(ck, _)| ck == *dk))
+                    .filter(|dk| !cur_v6_keys.contains(*dk))
                     .count();
                 if cur_v6.len().saturating_add(new_needed) > EGRESS_LPM_MAX {
                     let overflow = cur_v6.len().saturating_add(new_needed) - EGRESS_LPM_MAX;
@@ -1285,6 +1540,16 @@ impl LpmPolicyState {
         }
         if fail.is_none() {
             for (k, v) in &desired_v4 {
+                if protected_v4.contains(k)
+                    || snap_v4.get(k).is_some_and(|cur| cur.generation == u32::MAX)
+                {
+                    continue;
+                }
+                if let Some(prev) = live_v4.get(k) {
+                    if prev.expires_ns != 0 && prev.generation != u32::MAX {
+                        overwritten_dyn_v4.push((*k, *prev));
+                    }
+                }
                 if map4.insert(k, v).is_err() {
                     stats_note = stats.note_map_full().err();
                     fail = Some(anyhow::anyhow!("failed to insert egress_lpm_v4 rule {k:?}"));
@@ -1295,6 +1560,16 @@ impl LpmPolicyState {
         }
         if fail.is_none() {
             for (k, v) in &desired_v6 {
+                if protected_v6.contains(k)
+                    || snap_v6.get(k).is_some_and(|cur| cur.generation == u32::MAX)
+                {
+                    continue;
+                }
+                if let Some(prev) = live_v6.get(k) {
+                    if prev.expires_ns != 0 && prev.generation != u32::MAX {
+                        overwritten_dyn_v6.push((*k, *prev));
+                    }
+                }
                 if map6.insert(k, v).is_err() {
                     stats_note = stats.note_map_full().err();
                     fail = Some(anyhow::anyhow!("failed to insert egress_lpm_v6 rule {k:?}"));
@@ -1307,31 +1582,79 @@ impl LpmPolicyState {
         if let Some(err) = fail {
             let mut rb_ok = true;
             for k in &inserted_v4 {
+                if protected_v4.contains(k)
+                    || snap_v4.get(k).is_some_and(|cur| cur.generation == u32::MAX)
+                {
+                    continue;
+                }
                 if !snap_v4.contains_key(k) && map4.remove(k).is_err() {
                     rb_ok = false;
                 }
             }
             for (k, v) in &snap_v4 {
+                if protected_v4.contains(k) || v.generation == u32::MAX {
+                    continue;
+                }
+                if map4.insert(k, v).is_err() {
+                    rb_ok = false;
+                }
+            }
+            for (k, v) in &removed_static_v4 {
+                if protected_v4.contains(k) || v.generation == u32::MAX {
+                    continue;
+                }
+                if map4.insert(k, v).is_err() {
+                    rb_ok = false;
+                }
+            }
+            for (k, v) in &overwritten_dyn_v4 {
                 if map4.insert(k, v).is_err() {
                     rb_ok = false;
                 }
             }
             for (k, v) in &evicted_dyn_v4 {
+                if protected_v4.contains(k) || v.generation == u32::MAX {
+                    continue;
+                }
                 if map4.insert(k, v).is_err() {
                     rb_ok = false;
                 }
             }
             for k in &inserted_v6 {
+                if protected_v6.contains(k)
+                    || snap_v6.get(k).is_some_and(|cur| cur.generation == u32::MAX)
+                {
+                    continue;
+                }
                 if !snap_v6.contains_key(k) && map6.remove(k).is_err() {
                     rb_ok = false;
                 }
             }
             for (k, v) in &snap_v6 {
+                if protected_v6.contains(k) || v.generation == u32::MAX {
+                    continue;
+                }
+                if map6.insert(k, v).is_err() {
+                    rb_ok = false;
+                }
+            }
+            for (k, v) in &removed_static_v6 {
+                if protected_v6.contains(k) || v.generation == u32::MAX {
+                    continue;
+                }
+                if map6.insert(k, v).is_err() {
+                    rb_ok = false;
+                }
+            }
+            for (k, v) in &overwritten_dyn_v6 {
                 if map6.insert(k, v).is_err() {
                     rb_ok = false;
                 }
             }
             for (k, v) in &evicted_dyn_v6 {
+                if protected_v6.contains(k) || v.generation == u32::MAX {
+                    continue;
+                }
                 if map6.insert(k, v).is_err() {
                     rb_ok = false;
                 }
@@ -1350,8 +1673,16 @@ impl LpmPolicyState {
             ));
         }
 
-        self.v4 = desired_v4;
-        self.v6 = desired_v6;
+        let mut committed_v4 = desired_v4;
+        for k in &protected_v4 {
+            committed_v4.remove(k);
+        }
+        let mut committed_v6 = desired_v6;
+        for k in &protected_v6 {
+            committed_v6.remove(k);
+        }
+        self.v4 = committed_v4;
+        self.v6 = committed_v6;
         self.generation = next_gen;
         self.ready = true;
         Ok((self.v4.len(), self.v6.len()))
@@ -1610,20 +1941,30 @@ fn restore_exact<M: EgressPolicyMap, A: EgressArmSlot>(
     old_arm: bool,
     old_runtime: &EgressRuntime,
 ) -> anyhow::Result<()> {
-    clear_policy_raw(map)?;
-    // RC7-069: Collect live containment lifelines (generation == u32::MAX) still
-    // preserved in `map` after clear_policy_raw so rollback never overwrites them.
-    let live_lifelines: std::collections::BTreeSet<EgressKey> = map
-        .entries()?
-        .into_iter()
+    // R29-T1-02: Reconcile differentially — upsert missing/altered prior rules
+    // FIRST and remove stale keys SECOND so an armed Armed->Armed rollback never
+    // creates a transient fail-open empty-map window.
+    let current_entries = map.entries()?;
+    let live_lifelines: std::collections::BTreeSet<EgressKey> = current_entries
+        .iter()
         .filter(|(_, r)| r.generation == u32::MAX)
-        .map(|(k, _)| k)
+        .map(|(k, _)| *k)
         .collect();
     for (key, rule) in old_map {
         if live_lifelines.contains(key) {
             continue;
         }
-        map.insert(key, rule)?;
+        if current_entries.get(key) != Some(rule) {
+            map.insert(key, rule)?;
+        }
+    }
+    for (key, cur_rule) in &current_entries {
+        if cur_rule.generation == u32::MAX {
+            continue;
+        }
+        if !old_map.contains_key(key) {
+            map.remove(key)?;
+        }
     }
     EgressPolicy::verify(map, old_map)?;
 
@@ -1659,6 +2000,7 @@ fn restore_after_failure<M: EgressPolicyMap, A: EgressArmSlot>(
     match restore_exact(map, arm, runtime, old_map, old_arm, old_runtime) {
         Ok(()) => anyhow::anyhow!("{primary}; old runtime preserved by rollback"),
         Err(rollback) => {
+            runtime.policy_mut().ready = false;
             runtime.note = Some(
                 "reload rollback INCOMPLETE: egress state DEGRADED; restart required".to_string(),
             );
@@ -2958,5 +3300,198 @@ mod tests {
             LpmPolicyState::plan(&rules_scoped_allow, 1, &no_cg).is_err(),
             "port-scoped static ALLOW inside broader DENY must be rejected fail-closed"
         );
+    }
+
+    #[test]
+    fn wave4_lpm_sync_preserves_u32_max_lifeline_on_collision_and_rollback() {
+        let lifeline_key = LpmV4KeySpec {
+            prefix_len: 96,
+            data: LpmV4Data {
+                cgroup_be: 0u64.to_be_bytes(),
+                addr: [203, 0, 113, 10],
+            },
+        };
+        let lifeline_rule = LpmRule {
+            deny: 0,
+            proto: 0,
+            port: 0,
+            pkt_enforce: 0,
+            _pad: 0,
+            generation: u32::MAX,
+            expires_ns: 0,
+        };
+        let fail_key = LpmV4KeySpec {
+            prefix_len: 88,
+            data: LpmV4Data {
+                cgroup_be: 0u64.to_be_bytes(),
+                addr: [198, 51, 100, 0],
+            },
+        };
+
+        let mut map4 = FakeLpm4(BTreeMap::new(), Some(fail_key));
+        map4.0.insert(lifeline_key, lifeline_rule);
+        let mut map6 = FakeLpm6(BTreeMap::new());
+        let mut stats = FakeStats::default();
+        let mut state = LpmPolicyState::new();
+        let no_cg = |_: &Path| -> anyhow::Result<u64> { Ok(0) };
+
+        let denies = vec![
+            EgressCidrRule {
+                cidr: "203.0.113.10/32".to_string(),
+                allow: false,
+                protocol: CidrProto::Any,
+                port: 0,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+            EgressCidrRule {
+                cidr: "198.51.100.0/24".to_string(),
+                allow: false,
+                protocol: CidrProto::Any,
+                port: 0,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+        ];
+
+        // Second rule fails insert, forcing rollback; lifeline must remain untouched.
+        assert!(state
+            .sync_with_stats(&mut map4, &mut map6, &denies, &no_cg, &mut stats)
+            .is_err());
+        let surviving = map4
+            .0
+            .get(&lifeline_key)
+            .expect("R16-M-06: u32::MAX containment lifeline must survive collision and rollback");
+        assert_eq!(surviving.deny, 0);
+        assert_eq!(surviving.generation, u32::MAX);
+    }
+
+    #[test]
+    fn r17_t1_01_live_u32_max_containment_rule_survives_colliding_insert_and_rollback() {
+        // Place the colliding u32::MAX rule BEFORE the failing rule in BTreeMap
+        // order (10.0.0.1/32 < 198.51.100.0/24) AND test both rollback and success.
+        struct FakeLpm4(BTreeMap<LpmV4KeySpec, LpmRule>, Option<LpmV4KeySpec>);
+        impl EgressLpmV4Map for FakeLpm4 {
+            fn insert(&mut self, key: &LpmV4KeySpec, val: &LpmRule) -> anyhow::Result<()> {
+                if self.1 == Some(*key) {
+                    return Err(anyhow::anyhow!("E2BIG"));
+                }
+                self.0.insert(*key, *val);
+                Ok(())
+            }
+            fn remove(&mut self, key: &LpmV4KeySpec) -> anyhow::Result<()> {
+                self.0.remove(key);
+                Ok(())
+            }
+            fn entries(&self) -> anyhow::Result<BTreeMap<LpmV4KeySpec, LpmRule>> {
+                Ok(self.0.clone())
+            }
+        }
+        struct FakeLpm6(BTreeMap<LpmV6KeySpec, LpmRule>);
+        impl EgressLpmV6Map for FakeLpm6 {
+            fn insert(&mut self, key: &LpmV6KeySpec, val: &LpmRule) -> anyhow::Result<()> {
+                self.0.insert(*key, *val);
+                Ok(())
+            }
+            fn remove(&mut self, key: &LpmV6KeySpec) -> anyhow::Result<()> {
+                self.0.remove(key);
+                Ok(())
+            }
+            fn entries(&self) -> anyhow::Result<BTreeMap<LpmV6KeySpec, LpmRule>> {
+                Ok(self.0.clone())
+            }
+        }
+        #[derive(Default)]
+        struct FakeStats;
+        impl EgressStatsWriter for FakeStats {
+            fn note_map_full(&mut self) -> anyhow::Result<()> {
+                Ok(())
+            }
+        }
+
+        let lifeline_key = LpmV4KeySpec {
+            prefix_len: 96,
+            data: LpmV4Data {
+                cgroup_be: 0u64.to_be_bytes(),
+                addr: [10, 0, 0, 1],
+            },
+        };
+        let lifeline_rule = LpmRule {
+            deny: 0,
+            proto: 0,
+            port: 0,
+            pkt_enforce: 0,
+            _pad: 0,
+            generation: u32::MAX,
+            expires_ns: 0,
+        };
+        let fail_key = LpmV4KeySpec {
+            prefix_len: 88,
+            data: LpmV4Data {
+                cgroup_be: 0u64.to_be_bytes(),
+                addr: [198, 51, 100, 0],
+            },
+        };
+        let mut map4 = FakeLpm4(BTreeMap::new(), Some(fail_key));
+        // Inserted directly into kernel map (out-of-band, absent from LpmPolicyState.v4)
+        map4.0.insert(lifeline_key, lifeline_rule);
+        let mut map6 = FakeLpm6(BTreeMap::new());
+        let mut stats = FakeStats;
+        let mut state = LpmPolicyState::new();
+        let no_cg = |_: &Path| -> anyhow::Result<u64> { Ok(0) };
+
+        let colliding_then_fail = vec![
+            EgressCidrRule {
+                cidr: "10.0.0.1/32".to_string(),
+                allow: false,
+                protocol: CidrProto::Any,
+                port: 0,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+            EgressCidrRule {
+                cidr: "198.51.100.0/24".to_string(),
+                allow: false,
+                protocol: CidrProto::Any,
+                port: 0,
+                cgroup_path: None,
+                pkt_enforce: true,
+            },
+        ];
+
+        // 1) Rollback path: colliding key visited BEFORE fail_key must remain untouched.
+        assert!(state
+            .sync_with_stats(
+                &mut map4,
+                &mut map6,
+                &colliding_then_fail,
+                &no_cg,
+                &mut stats
+            )
+            .is_err());
+        let after_rb = map4
+            .0
+            .get(&lifeline_key)
+            .expect("u32::MAX rule deleted on rollback");
+        assert_eq!(after_rb.deny, 0);
+        assert_eq!(after_rb.generation, u32::MAX);
+
+        // 2) Success path: colliding SIGHUP reload must NOT overwrite u32::MAX rule.
+        map4.1 = None;
+        assert!(state
+            .sync_with_stats(
+                &mut map4,
+                &mut map6,
+                &colliding_then_fail,
+                &no_cg,
+                &mut stats
+            )
+            .is_ok());
+        let after_ok = map4
+            .0
+            .get(&lifeline_key)
+            .expect("u32::MAX rule missing after sync");
+        assert_eq!(after_ok.deny, 0);
+        assert_eq!(after_ok.generation, u32::MAX);
     }
 }
