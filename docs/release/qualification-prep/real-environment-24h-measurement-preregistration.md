@@ -31,12 +31,12 @@ availability claim exists today.
 
 | Item | Required value |
 |---|---|
-| Candidate | `0.1.0-rc.13` (unpublished, unqualified source candidate) |
-| Binary | 11,535,288 bytes, SHA-256 `3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
-| eBPF object | 2,239,312 bytes, SHA-256 `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda`, FNV-1a `83cad63398ba88b5` |
-| Source digest | `1dc5fa9bcb80ae9e8f0b487ea12be942d1446909a524d382d72b0d750281ebd6` |
-| SBOM | SHA-256 `155e487440f64df04d3ae42bd2229b122c1e82337ecdd63bb665e9dd2d56759d` |
-| Version output | `warden 0.1.0-rc.13 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)` |
+| Candidate | `0.1.0-rc.14` (unpublished, unqualified source candidate) |
+| Binary | 11,544,880 bytes, SHA-256 `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
+| eBPF object | 2,181,968 bytes, SHA-256 `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a `12a5b094ceea581b` |
+| Source digest | `d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4` |
+| SBOM | SHA-256 `08953db2eedc8cc2324ebb4a1d9796ecf1b63fb5f468cb923792e6095866ae25` |
+| Version output | `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)` |
 
 Do not rebuild, run `make bpf`, or run `scripts/sync_provenance.py`; preserve
 artifact/object/SBOM bytes. Any identity difference invalidates the run.

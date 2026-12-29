@@ -1,12 +1,116 @@
-# WARDEN — Public Release Candidate 13 Release Notes (`v0.1.0-rc.13`)
+# WARDEN — Public Release Candidate 14 Release Notes (`v0.1.0-rc.14`)
 
 > **Legacy path notice:** this filename is retained to preserve historical PRQ
-> and inbound links. The Public Release Candidate 13 Release Notes below
-> describe the current candidate; the Release Candidate 12, 11, 10, 9, 8, 7, 6,
+> and inbound links. The Public Release Candidate 14 Release Notes below
+> describe the current candidate; the Release Candidate 13, 12, 11, 10, 9, 8,
+> 7, 6, 5, 4, 2, 1 and Beta 2 notes retained after the superseded markers are
+> historical record only.
+
+> **Current candidate is not published.** `v0.1.0-rc.14` is an unpublished,
+> untagged, unqualified source candidate; no rc.14 tag, package, published
+> artifact or qualification record is claimed. There is no published rc.14
+> binary asset. No Release Candidate 14 privileged qualification row has been
+> executed: the kernel compatibility matrix, standalone egress and
+> kill-responder matrices, bare-host and clean-host rows, qualification campaign
+> Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert
+> refusal, official Phase 4 TP/FN/TN/FP adjudication and 24 h soak are all
+> `NOT_RUN` on the Release Candidate 14 object. Production remains
+> `NOT QUALIFIED`.
+
+The rc.14 working tree rebuilds the embedded eBPF object with
+verifier-compatible guard programs for Linux 5.14/5.15 and 6.8 (restored
+`guard_fd_inode` sequence-liveness sentinel, bounded single-walk netlink
+message scan, guarded `file_ioctl` program), adds the out-of-process plugin
+system (`src/plugins/`: manifest validation, bounded protocol, host supervisor,
+example plugins and the webhook notifier), and hardens the installer paths. It
+keeps the rc.13 one-command installer, the rc.12 Wave-19 fixes and
+`ProcessIdentityEngine` tombstone-debt compaction fix, and the hardened
+tarball installer.
+
+The rc.14 candidate embeds **84 program sections / 90 program symbols** (**75
+logical CO-RE eBPF programs**, including 32 observational sensors, 6 `fexit`
+volume counters and thirty BPF-LSM guarded-file/process-hardening hooks, plus
+4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield, 6
+cross-kernel ABI variants and 9 `fentry` fast-path trampolines). The rebuilt
+embedded eBPF object is 2,181,968 bytes, SHA-256
+`aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a
+`12a5b094ceea581b`; `bpf/.built-from` source digest is
+`d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4`. An
+unpublished, unqualified portable candidate binary was built once from this
+tree with Zig 0.14.1 targeting glibc 2.34 (highest required symbol
+`GLIBC_2.34`; dynamically linked only to `libc.so.6` and `libm.so.6`; no
+`libgcc_s`, `libssl`/`libcrypto` linkage): `target/release/warden`,
+11,544,880 bytes, SHA-256
+`25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`,
+reporting `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a
+12a5b094ceea581b)`. It is not tagged, packaged, published or recorded as a
+qualification artifact. **This object/artifact has not been requalified as a
+whole**, and production remains `NOT QUALIFIED`.
+
+**Historical evidence does not transfer.** The historical rc.13 candidate
+(`3e90970e…` / object `45d1cd2f…`, 2,239,312 bytes) had every privileged
+qualification row `NOT_RUN` and no rc.13 soak was started; its one-command
+installer and statements apply only to rc.13. The historical rc.12 candidate
+(`c71522d2…` / object `45d1cd2f…`) carried the `ProcessIdentityEngine`
+tombstone-compaction fix; every privileged qualification row on rc.12 was
+`NOT_RUN` and no rc.12 soak was started. The historical rc.11 candidate
+(`aff6aafa…` / object `45d1cd2f…`) had every privileged row `NOT_RUN`. The
+historical rc.10 artifact
+`9a08ad491601a9ef9000f371316d7ceef47e1136a985f54b502a8607fe561596` / object
+`c050b2e61ce9b66f0e5545956398e2cd04d8f245cee4fb4df3adb1da842d4db6` evidence
+(five guest-kernel rows, standalone egress 96/96 and kill-responder 49/49
+matrices, bare-host row 57/0/0/0, clean-host row 84/0/0, campaign Phases 1–4
+closeout) applies only to that historical artifact/object; its completed 24 h
+soak **`FAIL`** solely on `soak.memory` (+27.4% against the unchanged ≤25%
+bound; other 14 criteria `PASS`; raw evidence under
+`evidence/rc10-qualification-campaign/rc10-soak-24h/result/`) applies only to
+rc.10 and does not transfer to rc.14. Frozen rc.9 (`93456cbe…` /
+`c050b2e6…`) and rc.8 (`034c7517…` / `de280808…`) evidence and all earlier
+evidence likewise apply only to those historical artifacts/objects. The last
+published pre-release remains `v0.1.0-rc.2`.
+
+## Status (Release Candidate 14)
+
+| Item | State |
+|---|---|
+| Version | `0.1.0-rc.14` (unpublished, untagged, unqualified source candidate) |
+| Dependency basis | `Cargo.toml` and `Cargo.lock` at `0.1.0-rc.14` |
+| Portable candidate binary | Unpublished, unqualified portable candidate: `target/release/warden`, 11,544,880 bytes, SHA-256 `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`, built with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`, dynamically linked only to `libc.so.6`, `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto` linkage; reporting `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)`; not a qualification artifact |
+| Embedded eBPF object | 2,181,968 bytes, SHA-256 `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a `12a5b094ceea581b` (rebuilt for verifier-compatible guard programs); 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit`, thirty BPF-LSM, 4 cgroup, 2 `cgroup_skb`, 1 XDP; plus 6 ABI variants and 9 `fentry` trampolines); not requalified as a whole |
+| Provenance stamp | `bpf/.built-from` source digest `d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4` |
+| Qualification artifact | None recorded; no rc.14 tag, package or published artifact |
+| Privileged qualification rows | All `NOT_RUN` on the Release Candidate 14 object: five guest-kernel rows, standalone egress and kill-responder matrices, bare-host row, clean-host installer/operator row, campaign Phases 1–4, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability measurement |
+| Tag / GitHub Release | None for `v0.1.0-rc.14`; `v0.1.0-rc.2` remains the last published pre-release |
+| Production qualification | Not achieved (`NOT QUALIFIED`) |
+
+## What changed in Release Candidate 14
+
+- **Verifier-compatible guard programs.** Linux 5.14/5.15 and 6.8 verification
+  fixes: restored the `guard_fd_inode` sequence-liveness sentinel and
+  `WARDEN_ACCESS_NO_EMIT` guard, kept `warden_guard_file_ioctl` loadable, and
+  flattened `warden_netlink_msg_has_xdp` into a single bounded walk while
+  preserving fail-closed semantics.
+- **Out-of-process plugin system.** Manifest validation, bounded protocol,
+  host supervisor, capability handling, example plugins and the
+  `warden-webhook-notifier` reference plugin.
+- **Installer hardening.** Bootstrap and tarball installer path-handling,
+  validation and privilege-boundary hardening.
+- **Rebuilt portable candidate identity.** The rc.14 portable binary was built
+  with Zig 0.14.1 targeting glibc 2.34: 11,544,880 bytes, SHA-256
+  `25208d21…`, reporting `warden 0.1.0-rc.14 — eBPF object 2181968 bytes
+  (fnv-1a 12a5b094ceea581b)`.
+- **No qualification transferred.** All privileged rows remain `NOT_RUN` until
+  fresh evidence is produced on this exact rc.14 artifact/object.
+
+## Superseded — Release Candidate 13 (unpublished, historical record) (`v0.1.0-rc.13`)
+
+> **Legacy path notice:** this filename is retained to preserve historical PRQ
+> and inbound links. The historical Release Candidate 13 Release Notes below
+> describe that superseded candidate; the Release Candidate 12, 11, 10, 9, 8, 7, 6,
 > 5, 4, 2, 1 and Beta 2 notes retained after the superseded markers are
 > historical record only.
 
-> **Current candidate is not published.** `v0.1.0-rc.13` is an unpublished,
+> **Historical candidate record (superseded by rc.14).** `v0.1.0-rc.13` is an unpublished,
 > untagged, unqualified source candidate; no rc.13 tag, package, published
 > artifact or qualification record is claimed. There is no published rc.13
 > binary asset. No Release Candidate 13 privileged qualification row has been
@@ -72,7 +176,7 @@ rc.10 and does not transfer to rc.13. Frozen rc.9 (`93456cbe…` /
 evidence likewise apply only to those historical artifacts/objects. The last
 published pre-release remains `v0.1.0-rc.2`.
 
-## Status (Release Candidate 13)
+### Status (Release Candidate 13, historical)
 
 | Item | State |
 |---|---|
@@ -86,7 +190,7 @@ published pre-release remains `v0.1.0-rc.2`.
 | Tag / GitHub Release | None for `v0.1.0-rc.13`; `v0.1.0-rc.2` remains the last published pre-release |
 | Production qualification | Not achieved (`NOT QUALIFIED`) |
 
-## What changed in Release Candidate 13
+### What changed in Release Candidate 13 (historical)
 
 - **One-command installer.** Root `install.sh` provides prerequisite checks,
   interactive configuration choices, automation flags, pinned-tarball hash

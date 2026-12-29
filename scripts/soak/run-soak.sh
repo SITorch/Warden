@@ -4,10 +4,11 @@
 # outage, one SIGHUP and one graceful restart, then writes RESULT.txt.
 #
 # The plan and every acceptance criterion are fixed in a plan document under
-# docs/release/ before this script is started (RC13_SOAK_PLAN.md for the rc.13
-# 24 h run; RC12_SOAK_PLAN.md, RC10_SOAK_PLAN.md, RC8_SOAK_PLAN.md,
-# RC6_SOAK_PLAN.md, RC2_SOAK_PLAN.md and RC3_SHORT_SOAK_DEVIATION.md are the
-# historical rc.12/rc.10/rc.8/rc.6/rc.2/rc.3 records).
+# docs/release/ before this script is started (no rc.14 soak preregistration exists; RC13_SOAK_PLAN.md is the
+# historical rc.13 pre-registration only; RC12_SOAK_PLAN.md, RC10_SOAK_PLAN.md,
+# RC8_SOAK_PLAN.md, RC6_SOAK_PLAN.md, RC2_SOAK_PLAN.md and
+# RC3_SHORT_SOAK_DEVIATION.md are the historical rc.12/rc.10/rc.8/rc.6/rc.2/rc.3
+# records). No rc.14 soak has been started.
 #
 # Usage (on the disposable guest, as root):
 #   nohup bash run-soak.sh --duration 86400 >out/nohup.log 2>&1 &
@@ -18,14 +19,14 @@ STATE=${STATE:-/var/lib/warden-soak}
 OUT=$STATE/out
 WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
-# 0.1.0-rc.13 unpublished, unqualified portable candidate binary built from this
+# 0.1.0-rc.14 unpublished, unqualified portable candidate binary built from this
 # tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34),
-# embedding the unchanged eBPF object 45d1cd2f... / FNV-1a 83cad63398ba88b5
-# (2,239,312 bytes; source digest 1dc5fa9b...; 30 BPF-LSM hooks). The
-# pre-registered 24 h plan for this artifact is docs/release/RC13_SOAK_PLAN.md
-# (criteria unchanged from RC2_SOAK_PLAN.md §4); it is still NOT_RUN. Earlier
-# rc.8/rc.10/rc.12 soak plans/results are historical only; no soak has run on rc.13.
-EXPECTED_SHA=3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a
+# embedding the rebuilt eBPF object aa3449fd... / FNV-1a 12a5b094ceea581b
+# (2,181,968 bytes; source digest d1ba2229...; 30 BPF-LSM hooks). No rc.14 soak
+# preregistration exists and the rc.14 24 h soak is NOT_RUN. Historical
+# rc.8/rc.10/rc.12/rc.13 soak plans/results are historical only; no soak has run
+# on rc.14.
+EXPECTED_SHA=25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1
 SINK_PORT=18080
 
 DURATION=86400

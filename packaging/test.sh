@@ -31,7 +31,7 @@ TARBALL=$(find "$OUT" -maxdepth 1 -name '*.tar.gz' -print -quit)
 [ -n "$TARBALL" ] || fail "no tarball produced"
 
 # 1. Version and architecture in the control file.
-dpkg-deb -f "$DEB" Version | grep -qx '0.1.0~rc.13-1' || fail "deb version"
+dpkg-deb -f "$DEB" Version | grep -qx '0.1.0~rc.14-1' || fail "deb version"
 dpkg-deb -f "$DEB" Architecture | grep -qx 'amd64' || fail "deb architecture"
 
 # 2. The payload binary is byte-identical to the qualified artifact.
@@ -204,8 +204,8 @@ DIR=$(basename "$TARBALL" .tar.gz)
 [ -f "$WORK/$DIR/systemd/warden-tracefs.service" ] || fail "tarball warden-tracefs.service missing"
 [ "$(sha256sum "$WORK/$DIR/warden" | awk '{print $1}')" = "$WARDEN_ARTIFACT_SHA256" ] \
     || fail "tarball payload hash"
-[ "$(stat -c '%Y' "$WORK/$DIR/warden")" = "1798416000" ] \
-    || fail "tarball member mtime is not the fixed SOURCE_DATE_EPOCH=1798416000"
+[ "$(stat -c '%Y' "$WORK/$DIR/warden")" = "1798502400" ] \
+    || fail "tarball member mtime is not the fixed SOURCE_DATE_EPOCH=1798502400"
 
 # 5a. Rebuilding the tarball from the same tree is byte-identical, and the root
 # easy installer pins exactly that tarball SHA-256.

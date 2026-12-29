@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# WARDEN easy installer / bootstrap (unpublished 0.1.0-rc.13 source candidate).
+# WARDEN easy installer / bootstrap (unpublished 0.1.0-rc.14 source candidate).
 #
-#   curl -fsSL https://raw.githubusercontent.com/SITorch/Warden/v0.1.0-rc.13/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/SITorch/Warden/v0.1.0-rc.14/install.sh | sudo bash
 #   sudo ./install.sh
 #   sudo ./install.sh --non-interactive --profile balanced
 #
@@ -20,12 +20,12 @@ set -euo pipefail
 umask 0022
 LC_ALL=C
 
-WARDEN_VERSION="0.1.0-rc.13"
+WARDEN_VERSION="0.1.0-rc.14"
 ARCHIVE_DIR="warden-${WARDEN_VERSION}-linux-x86_64"
 TARBALL_NAME="${ARCHIVE_DIR}.tar.gz"
 # Filled from the reproducible packaging/build-tarball.sh output for this
 # candidate. A copy that still carries a placeholder refuses remote installs.
-PINNED_TARBALL_SHA256="896a316bc1be830ba99b3756f213f3eb2f2e22e8b6d574eef1ca59b99c74864f"
+PINNED_TARBALL_SHA256="406ad42d56dfdbd6ec043f61752aa3f42ffe76c202f6a2454d5be0b0de6d0ba9"
 DEFAULT_BASE_URL="https://github.com/SITorch/Warden/releases/download/v${WARDEN_VERSION}"
 
 PROFILE=""
@@ -78,7 +78,7 @@ say()  { printf '%s\n' "$*"; }
 
 usage() {
     cat <<'USAGE'
-WARDEN easy installer (bootstrap) 0.1.0-rc.13
+WARDEN easy installer (bootstrap) 0.1.0-rc.14
 
 Usage:
   curl -fsSL <install.sh-url> | sudo bash -s -- [options]

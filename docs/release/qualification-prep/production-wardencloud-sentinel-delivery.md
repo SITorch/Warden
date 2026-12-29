@@ -6,7 +6,7 @@ status=`NOT_RUN — blocked; preparation only; no endpoint, tenant, credential, 
 > endpoint, or any real host while executing this checklist. The item remains
 > `NOT_RUN` until every input in §2 is supplied in writing and the run is
 > explicitly authorized. Local loopback-fixture passes from the historical
-> rc.10 campaign are not production delivery and do not transfer to rc.13 (the historical rc.12 candidate `c71522d2…` and historical rc.11 candidate `aff6aafa…` had no production delivery run and do not transfer either).
+> rc.10 campaign are not production delivery and do not transfer to rc.14 (the historical rc.13 candidate `3e90970e…`, historical rc.12 candidate `c71522d2…` and historical rc.11 candidate `aff6aafa…` had no production delivery run and do not transfer either).
 > Production remains **`NOT QUALIFIED`**.
 
 ## 1. Scope and evidence boundary
@@ -53,14 +53,14 @@ must redact them.
 
 ## 3. Pre-run preconditions (host-side, no network yet)
 
-1. Confirm candidate identity matches the frozen rc.13 values: binary
-   11,535,288 bytes / SHA-256
-   `3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a` (portable
+1. Confirm candidate identity matches the recorded rc.14 values: binary
+   11,544,880 bytes / SHA-256
+   `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1` (portable
    build with Zig 0.14.1 targeting glibc 2.34; highest required symbol
-   `GLIBC_2.34`); object 2,239,312 bytes / SHA-256
-   `45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda` /
-   FNV-1a `83cad63398ba88b5`; command output reports
-   `warden 0.1.0-rc.13 — eBPF object 2239312 bytes (fnv-1a 83cad63398ba88b5)`.
+   `GLIBC_2.34`); object 2,181,968 bytes / SHA-256
+   `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de` /
+   FNV-1a `12a5b094ceea581b`; command output reports
+   `warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)`.
    Do not rebuild or run `make bpf`/`scripts/sync_provenance.py`; any mismatch
    blocks the run.
 2. Keep a default safe baseline: `mode = "observe"`, `arm = false`, all

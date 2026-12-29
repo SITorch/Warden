@@ -164,12 +164,12 @@ impl PluginSupervisor {
             .manifest
             .binary_path
             .as_ref()
-            .expect("checked in constructor");
+            .ok_or_else(|| anyhow::anyhow!("plugin '{}': missing binary_path", self.manifest.id))?;
         let expected_sha = self
             .manifest
             .binary_sha256
             .as_ref()
-            .expect("checked in constructor");
+            .ok_or_else(|| anyhow::anyhow!("plugin '{}': missing binary_sha256", self.manifest.id))?;
         let verified_file =
             open_and_verify_binary_fd(bin, expected_sha, Some(self.manifest.expected_uid))?;
         let verified_fd = verified_file.as_raw_fd();

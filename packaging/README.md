@@ -1,28 +1,31 @@
 # Warden packaging (release-candidate)
 
-These scripts turn the **already-built Release Candidate 13 candidate
+These scripts turn the **already-built Release Candidate 14 candidate
 artifact** into candidate installable packages:
 
 | Format | Name |
 |---|---|
-| Debian/Ubuntu | `warden_0.1.0~rc.13-1_amd64.deb` |
-| RHEL/Rocky/Fedora | `warden-0.1.0~rc.13-1.x86_64.rpm` |
-| Portable | `warden-0.1.0-rc.13-linux-x86_64.tar.gz` |
+| Debian/Ubuntu | `warden_0.1.0~rc.14-1_amd64.deb` |
+| RHEL/Rocky/Fedora | `warden-0.1.0~rc.14-1.x86_64.rpm` |
+| Portable | `warden-0.1.0-rc.14-linux-x86_64.tar.gz` |
 
 GitHub rewrites `~` to `.` in release asset names. A file built here as
-`warden_0.1.0~rc.13-1_amd64.deb` is published as
-`warden_0.1.0.rc.13-1_amd64.deb` (same for the RPM); the archive bytes and the
+`warden_0.1.0~rc.14-1_amd64.deb` is published as
+`warden_0.1.0.rc.14-1_amd64.deb` (same for the RPM); the archive bytes and the
 package metadata are unchanged, and the release `SHA256SUMS` uses the download
 names so `sha256sum -c SHA256SUMS` works after downloading.
 
 They are **candidate** packages. Nothing here tags, publishes, or announces a
-release, and none of it changes the production status: `v0.1.0-rc.13` is an
-unpublished source candidate that has **not been requalified**; no rc.13
+release, and none of it changes the production status: `v0.1.0-rc.14` is an
+unpublished source candidate that has **not been requalified**; no rc.14
 kernel matrix or soak has been run (`NOT_RUN` on the current Release Candidate
-12 object). The candidate keeps the rc.12 `ProcessIdentityEngine` tombstone-compaction
-fix for the historical rc.10 `soak.memory` growth and adds the professional
-one-command installer (root `install.sh`). Historical rc.12/rc.11 candidate
-statements, rc.10 matrix evidence and the completed rc.10 24 h soak `FAIL`
+14 object) and no rc.14 soak preregistration exists. The candidate rebuilds
+the eBPF object with verifier-compatible guard programs for Linux 5.14/5.15
+and 6.8, adds the out-of-process plugin system (`src/plugins/`) and installer
+hardening, and keeps the rc.13 one-command installer (root `install.sh`), the
+rc.12 `ProcessIdentityEngine` tombstone-compaction fix for the historical
+rc.10 `soak.memory` growth, and the rc.12 Wave-19 fixes. Historical rc.13/rc.12/rc.11
+candidate statements, rc.10 matrix evidence and the completed rc.10 24 h soak `FAIL`
 (solely `soak.memory`, +27.4% vs the unchanged ≤25% bound) apply only to their
 own historical artifact/object and do not transfer. Production remains
 `NOT QUALIFIED`. The last published pre-release remains `v0.1.0-rc.2`; its
@@ -62,14 +65,14 @@ files are not modified.
 
 ## Integrity
 
-`packaging/artifact.env` pins the Release Candidate 13 candidate artifact:
+`packaging/artifact.env` pins the Release Candidate 14 candidate artifact:
 
 ```
-version 0.1.0-rc.13
-sha256  3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a
-bytes   11535288
-object  45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda
-fnv-1a  83cad63398ba88b5
+version 0.1.0-rc.14
+sha256  25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1
+bytes   11544880
+object  aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de
+fnv-1a  12a5b094ceea581b
 ```
 
 The binary is a portable candidate (`target/release/warden`, built with Zig
@@ -93,7 +96,7 @@ a warning and must not be published.
 * `.rpm` needs `rpmbuild` (`rpm-build` on RHEL-family, `rpm` on Debian).
   `build-all.sh` skips it with a message when it is absent.
 * The tarball is reproducible: sorted members, `root:root`, fixed mtime from
-  `SOURCE_DATE_EPOCH` (default `1798416000` = 2026-12-28T00:00:00Z, the rc.13
+  `SOURCE_DATE_EPOCH` (default `1798502400` = 2026-12-29T00:00:00Z, the rc.14
   candidate epoch), `gzip -9n`. Rebuilding on the same source tree must produce
   the same tarball SHA-256; the root `install.sh` pins that hash.
 
@@ -119,7 +122,7 @@ Use a disposable machine or VM; these commands really install packages.
 
 ```sh
 # Debian/Ubuntu
-sudo dpkg -i warden_0.1.0~rc.13-1_amd64.deb
+sudo dpkg -i warden_0.1.0~rc.14-1_amd64.deb
 warden --version
 systemctl is-enabled warden || echo "correctly not enabled"
 systemctl is-active  warden || echo "correctly not started"
@@ -128,18 +131,18 @@ sudo dpkg -r warden
 test -f /etc/warden/warden.toml && echo "policy preserved"
 
 # RHEL/Rocky
-sudo rpm -ivh warden-0.1.0~rc.13-1.x86_64.rpm
+sudo rpm -ivh warden-0.1.0~rc.14-1.x86_64.rpm
 # same checks, then:
 sudo rpm -e warden
 
 # Tarball
-tar xzf warden-0.1.0-rc.13-linux-x86_64.tar.gz
-sudo ./warden-0.1.0-rc.13-linux-x86_64/install.sh --prefix /usr
-sudo ./warden-0.1.0-rc.13-linux-x86_64/install.sh --uninstall
+tar xzf warden-0.1.0-rc.14-linux-x86_64.tar.gz
+sudo ./warden-0.1.0-rc.14-linux-x86_64/install.sh --prefix /usr
+sudo ./warden-0.1.0-rc.14-linux-x86_64/install.sh --uninstall
 
 # Root easy installer (bootstrap) from a checkout or the published script
 sudo ./install.sh --dry-run
-sudo ./install.sh --non-interactive --tarball warden-0.1.0-rc.13-linux-x86_64.tar.gz
+sudo ./install.sh --non-interactive --tarball warden-0.1.0-rc.14-linux-x86_64.tar.gz
 sudo ./install.sh --uninstall
 ```
 
@@ -168,7 +171,7 @@ pinned in the bootstrap). It:
   (`warden --config-validate --strict`), and uninstall to the verified
   `packaging/tarball/install.sh` (uninstall keeps policy and state).
 
-The tarball build is reproducible with `SOURCE_DATE_EPOCH=1798416000` by
+The tarball build is reproducible with `SOURCE_DATE_EPOCH=1798502400` by
 default; the root installer's `PINNED_TARBALL_SHA256` must match the tarball
 built from the final doc/packaging tree, and `packaging/test.sh` asserts that
 pin.

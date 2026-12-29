@@ -63,7 +63,7 @@ resolve_binary() {
             log "  actual   $sha"
             log "  this package must not be published"
         else
-            die "binary is not the pinned RC.13 candidate artifact
+            die "binary is not the pinned RC.14 candidate artifact
   expected $WARDEN_ARTIFACT_SHA256
   actual   $sha
 Set WARDEN_ALLOW_UNVERIFIED=1 only for a deliberately unqualified build."

@@ -4,8 +4,8 @@
 #   ./packaging/build-tarball.sh [OUTPUT_DIR]
 #
 # Reproducible by construction: sorted member order, root:root ownership,
-# a fixed mtime from SOURCE_DATE_EPOCH (default: 1798416000 =
-# 2026-12-28T00:00:00Z, the rc.13 candidate epoch, so the tarball SHA-256 is
+# a fixed mtime from SOURCE_DATE_EPOCH (default: 1798502400 =
+# 2026-12-29T00:00:00Z, the rc.14 candidate epoch, so the tarball SHA-256 is
 # stable across rebuilds) and `gzip -9n` so the archive carries no timestamp.
 set -euo pipefail
 # A fixed umask keeps generated helper files (SHA256SUMS) at a stable mode,
@@ -74,7 +74,7 @@ chmod 0755 "$STAGE/warden" "$STAGE/install.sh" "$STAGE/libexec/warden-tracefs-gr
     chmod 0644 SHA256SUMS
 )
 
-EPOCH=${SOURCE_DATE_EPOCH:-1798416000}
+EPOCH=${SOURCE_DATE_EPOCH:-1798502400}
 case "$EPOCH" in
     ''|*[!0-9]*) die "SOURCE_DATE_EPOCH must be a Unix timestamp, got '$EPOCH'" ;;
 esac

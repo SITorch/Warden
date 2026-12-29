@@ -7,7 +7,51 @@ and the project follows Semantic Versioning.
 
 ## [Unreleased]
 
-No changes are queued after `0.1.0-rc.13`.
+No changes are queued after `0.1.0-rc.14`.
+
+## [0.1.0-rc.14] — 2026-12-29
+
+Unpublished, untagged, and unqualified `0.1.0-rc.14` source candidate; no
+rc.14 tag, package, published artifact or qualification record is claimed.
+The candidate embeds the rebuilt BPF object (2,181,968 bytes, SHA-256
+`aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`, FNV-1a
+`12a5b094ceea581b`, source digest
+`d1ba22297da49167024fad1f1a65036860bb317c11e2a2f24035bb1df2a251d4`; 84
+program sections / 90 program symbols / 75 logical programs). An unpublished,
+unqualified portable candidate binary (`target/release/warden`, 11,544,880
+bytes, SHA-256
+`25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`, built
+with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`,
+dynamically linked only to `libc` and `libm`; no `libgcc_s`,
+`libssl`/`libcrypto` linkage) reports
+`warden 0.1.0-rc.14 — eBPF object 2181968 bytes (fnv-1a 12a5b094ceea581b)`.
+
+### Added
+
+- Out-of-process plugin system (`src/plugins/`): signed/validated manifest
+  parsing, bounded length-prefixed JSON protocol, host-side supervisor and
+  process isolation, host capability handling, example Python/Go plugins, and
+  the `warden-webhook-notifier` reference plugin.
+- Installer hardening across the root `install.sh` bootstrap and
+  `packaging/tarball/install.sh` around file handling, privilege boundaries,
+  and configuration validation.
+
+### Fixed
+
+- Linux 5.14/5.15 and 6.8 verifier compatibility for guarded-file programs:
+  restored the `guard_fd_inode` sequence-liveness sentinel and
+  `WARDEN_ACCESS_NO_EMIT` guard, kept `warden_guard_file_ioctl` loadable on
+  both kernel families, and flattened the nested `warden_netlink_msg_has_xdp`
+  bounded walk into a single bounded loop while preserving fail-closed
+  semantics.
+
+### Verification
+
+No Release Candidate 14 privileged qualification row has been executed on
+this artifact/object: kernel compatibility matrix, privileged tests,
+live-connectivity and 24 h soak are `NOT_RUN`. Historical rc.13 and earlier
+evidence applies only to its own artifact/object and does not transfer.
+Production remains `NOT QUALIFIED`.
 
 ## [0.1.0-rc.13] — 2026-12-28
 

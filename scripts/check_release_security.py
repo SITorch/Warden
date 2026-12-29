@@ -36,6 +36,7 @@ UNSAFE_ALLOWLIST = frozenset(
         "src/guard.rs",
         "src/privilege.rs",
         "src/priv_broker.rs",
+        "src/plugins/supervisor.rs",
         "src/remote_control.rs",
         "src/secure_fs.rs",
         "src/health.rs",

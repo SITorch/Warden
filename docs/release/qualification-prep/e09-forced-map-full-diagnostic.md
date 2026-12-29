@@ -2,7 +2,7 @@
 
 status=`NOT_RUN — diagnostic design and authorization request only; no diagnostic build or fault injection performed`
 
-> **Authorization gate.** The frozen rc.13 object must not be changed. A
+> **Authorization gate.** The frozen rc.14 object must not be changed. A
 > diagnostic object, test injector, or altered userspace build requires
 > separate written authorization under §5 and must be produced outside the
 > frozen artifact, object, SBOM, and qualification evidence paths. Until then
@@ -22,7 +22,7 @@ E-09 is closed **for code only**. The final security verification records:
   `refused_insert_records_a_single_map_full_counter`,
   `refused_insert_during_reload_records_a_single_map_full_counter`,
   `successful_sync_does_not_record_a_map_full_counter`.
-- No live armed insert refusal has been produced on the frozen rc.13
+- No live armed insert refusal has been produced on the frozen rc.14
   artifact/object. That is the open row.
 
 References: [final security verification](../../security/PRQ_FINAL_SECURITY_VERIFICATION.md),
@@ -69,7 +69,7 @@ rollback plus exactly one increment of `egress_stats[3]`.
 **Artifacts (isolated, never overwriting frozen paths):**
 
 1. A diagnostic eBPF object built in an isolated worktree/output directory from
-   the rc.13 source with one controlled capacity delta, for example
+   the rc.14 source with one controlled capacity delta, for example
    `egress_policy` max entries = 1 (with matching userspace test expectation
    only if needed for the harness; product constants remain unchanged). Record
    full compile command, compiler/BPF toolchain versions, source diff, and
@@ -146,7 +146,7 @@ cleanup and post-run frozen-hash verification. Redact unrelated host data.
 
 ## 7. Status boundary
 
-The frozen rc.13 object cannot be requalified by an unapproved edit. Even a
+The frozen rc.14 object cannot be requalified by an unapproved edit. Even a
 successful Option A diagnostic is evidence about the **mechanism on a modified
 object**; only Option B or another approved method that uses the unmodified
 frozen artifact could speak directly to the frozen artifact's live behavior,
