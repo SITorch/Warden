@@ -887,6 +887,12 @@ so a partially-applied reload is distinguishable from a clean one at a glance.
 
 ## Warden Cloud control plane
 
+**Product boundary:** The WARDEN Agent in this repository is distributed under
+GPL-2.0-only. WARDEN Cloud is a separate proprietary product; this repository
+contains the optional Agent-side client and integration contract, not the
+Cloud control plane itself.
+
+
 `src/cloud_sync.rs` is the optional Agent-side WARDEN Cloud control-plane client.
 It uses the origin and Phase 8 mTLS credentials configured in `[bridge]`, verifies
 Ed25519 signatures before accepting policy/IoC bundles, and exposes only the
