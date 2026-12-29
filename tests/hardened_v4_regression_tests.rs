@@ -1248,11 +1248,11 @@ fn wave17_r39_track3_artifact_env_daemon_pins_and_tarball_units() {
     // R39-T3-04: packaging/artifact.env matches rebuilt bpf/warden.bpf.o.
     let env_txt = std::fs::read_to_string("packaging/artifact.env").expect("read artifact.env");
     assert!(
-        env_txt.contains("WARDEN_OBJECT_SHA256=45d1cd2f74d73e1903445ea76b2403329e33b627345b0fd6f9127f9865133dda"),
+        env_txt.contains("WARDEN_OBJECT_SHA256=aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de"),
         "R39-T3-04: WARDEN_OBJECT_SHA256 must match rebuilt bpf/warden.bpf.o"
     );
     assert!(
-        env_txt.contains("WARDEN_OBJECT_FNV=83cad63398ba88b5"),
+        env_txt.contains("WARDEN_OBJECT_FNV=12a5b094ceea581b"),
         "R39-T3-04: WARDEN_OBJECT_FNV must match rebuilt bpf/warden.bpf.o"
     );
 
@@ -1611,11 +1611,21 @@ fn wave18_group_d_bridge_cloud_sync_daemon_regressions() {
 #[test]
 fn wave19_group1_ebpf_lpm_and_wiretap_regressions() {
     let bpf_c = std::fs::read_to_string("bpf/warden.bpf.c").expect("read bpf/warden.bpf.c");
-    // R42-T1-01: egress_lpm_probe_v4 and egress_lpm_probe_v6 enforce deny-wins via best_allow.
+    // R42-T1-01: egress_lpm_probe_v4 and egress_lpm_probe_v6 enforce deny-wins
+    // through encoded match state updated/merged in priority order:
+    // normal DENY > wildcard DENY > ALLOW > ALLOW_LIFELINE, with first-match
+    // metadata preserved and the lifeline bit (0x15 mask) propagated correctly.
     assert!(
         bpf_c.contains("R42-T1-01")
-            && bpf_c.matches("struct warden_lpm_rule *best_allow = NULL;").count() >= 2,
-        "R42-T1-01: both egress_lpm_probe_v4 and v6 must track best_allow and only short-circuit on deny"
+            && bpf_c.matches("egress_state_update(state, e)").count() >= 2
+            && bpf_c.contains("__u32 fresh = r & ~state & 0x15u;")
+            && bpf_c.contains("__u32 fresh = src & ~dst & 0x15u;")
+            && bpf_c.contains("if (st & 1u)")
+            && bpf_c.contains("if (st & 4u)")
+            && bpf_c.contains("if (st & 16u)")
+            && bpf_c.contains("return 4u - ((st >> 1) & 1u);")
+            && bpf_c.contains("return 1u + ((st >> 5) & 1u);"),
+        "R42-T1-01: both egress_lpm_probe_v4 and v6 must merge deny-wins state with lifeline metadata propagation"
     );
     // R42-T1-02: ingress IPv6 wire-tap walks up to 8 extension headers and counts ext_overflow drops.
     assert!(

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""WARDEN-PRQ-01 - live exhaustive cgroup egress matrix (rc.13).
+"""WARDEN-PRQ-01 - live exhaustive cgroup egress matrix (rc.14).
 
 Runs inside a disposable guest as root against the shipped `warden` artifact and
 drives the real daemon cgroup v2 egress hooks. It extends the 14-check Phase 6
-row with the remaining cases for the rc.13 qualification ledger:
+row with the remaining cases for the rc.14 qualification ledger:
 
   * direct UDP6 datagram traffic through cgroup/sendmsg6 (plus TCP4, UDP4 and
     TCP6);
@@ -46,7 +46,7 @@ import tempfile
 import time
 from pathlib import Path
 
-EXPECTED_SHA = "3e90970e4cba757ad8e485631a0cf9bac92d149d32f5f1fd57c31be29066945a"
+EXPECTED_SHA = "25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1"
 
 PASS = "EXECUTED AND PASSED"
 FAIL = "EXECUTED AND FAILED"
@@ -1265,7 +1265,7 @@ class Harness:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="WARDEN rc.13 exhaustive live egress matrix")
+    parser = argparse.ArgumentParser(description="WARDEN rc.14 exhaustive live egress matrix")
     parser.add_argument("outdir", nargs="?", default="/root/qual/egress-evidence")
     parser.add_argument("--warden-bin", default="/root/qual/warden")
     parser.add_argument("--expected-sha", default=EXPECTED_SHA)

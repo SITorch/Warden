@@ -32,36 +32,41 @@ fn wave3_file_ioctl_fails_closed_on_probe_read_user_errors() {
 
 #[test]
 fn wave3_lpm_probe_walks_multiple_prefix_steps() {
-    // The kernel verifier rejects an inline 32/128-iteration loop around a
-    // noinline probe on 6.x (>1M processed insns).  The walk is therefore a
-    // bounded bpf_loop over an exact-match callback, one per prefix length;
-    // assert both the loop bound and every covering-prefix lookup step.
-    let v4 = fn_body(BPF_C, "egress_lpm_probe_v4(");
-    let v4_cb = fn_body(BPF_C, "lpm_cov_walk_v4_cb(__u32 idx, void *ctx)");
+    // Linux 5.14/5.15 has no bpf_loop helper and rejects stack/pointer args to
+    // BPF-to-BPF subprograms. Each cgroup lookup is a bounded scalar loop that
+    // scans the LPM trie directly from its full coverage prefix down to /0 and
+    // evaluates each hit with the scalar noinline rule helper.
     assert!(
-        v4.contains("bpf_loop(32, lpm_cov_walk_v4_cb, &x, 0);")
-            && v4.contains("if (x.deny)")
-            && v4.contains("if (x.leaf_allow)")
-            && v4_cb.contains("if (idx >= 32u)")
-            && v4_cb.contains("__u32 p = 31u - idx;")
-            && v4_cb.contains("k.prefixlen = 64u + p;")
-            && v4_cb.contains("bpf_map_lookup_elem(&egress_cov_v4, &k)")
-            && v4_cb.contains("x->deny = rcov;")
-            && v4_cb.contains("if (!x->allow)"),
-        "R30-T1-01: egress_lpm_probe_v4 must walk every IPv4 CIDR prefix /31../0 via exact-match egress_cov_v4"
+        !BPF_C.contains("bpf_loop("),
+        "R30-T1-01: LPM walks must not depend on bpf_loop (unavailable on 5.15)"
+    );
+    let v4 = fn_body(BPF_C, "egress_lpm_probe_v4(");
+    assert!(
+        BPF_C.contains("R30-T1-01 / R42-T1-01")
+            && v4.contains("for (int idx = 0; idx < 33; idx++)")
+            && v4.contains("k.prefixlen = 96u - (__u32)idx;")
+            && v4.contains("bpf_map_lookup_elem(&egress_lpm_v4, &k)")
+            && v4.contains("if (!r)\n\t\t\tbreak;")
+            && v4.contains("egress_rule_eval(r->expires_ns, now_ns, w16, dg, q)")
+            && v4.contains("egress_state_update(state, e)"),
+        "R30-T1-01: egress_lpm_probe_v4 must scan egress_lpm_v4 /32../0 and track deny-wins state"
     );
     let v6 = fn_body(BPF_C, "egress_lpm_probe_v6(");
-    let v6_cb = fn_body(BPF_C, "lpm_cov_walk_v6_cb(__u32 idx, void *ctx)");
     assert!(
-        v6.contains("bpf_loop(128, lpm_cov_walk_v6_cb, &x, 0);")
-            && v6.contains("if (x.deny)")
-            && v6.contains("if (x.leaf_allow)")
-            && v6_cb.contains("if (idx >= 128u)")
-            && v6_cb.contains("k.prefixlen = 191u - idx;")
-            && v6_cb.contains("bpf_map_lookup_elem(&egress_cov_v6, &k)")
-            && v6_cb.contains("x->deny = rcov;")
-            && v6_cb.contains("if (!x->allow)"),
-        "R30-T1-01: egress_lpm_probe_v6 must walk every IPv6 CIDR prefix /127../0 via exact-match egress_cov_v6"
+        BPF_C.contains("R30-T1-01 / R42-T1-01")
+            && v6.contains("for (int idx = 0; idx < 129; idx++)")
+            && v6.contains("k.prefixlen = 192u - (__u32)idx;")
+            && v6.contains("bpf_map_lookup_elem(&egress_lpm_v6, &k)")
+            && v6.contains("if (!r)\n\t\t\tbreak;")
+            && v6.contains("egress_rule_eval(r->expires_ns, now_ns, w16, dg, q)")
+            && v6.contains("egress_state_update(state, e)"),
+        "R30-T1-01: egress_lpm_probe_v6 must scan egress_lpm_v6 /128../0 and track deny-wins state"
+    );
+    assert!(
+        !BPF_C.contains("egress_cov_rule_v4(")
+            && !BPF_C.contains("egress_cov_rule_v6(")
+            && !BPF_C.contains("lpm_allow_result("),
+        "R30-T1-01: egress LPM walks must not use obsolete companion-map scans or allow helpers"
     );
 }
 
@@ -87,15 +92,22 @@ fn wave3_umount_uses_core_field_offset_and_l4_parse_fails_closed() {
 #[test]
 fn wave3_ext_overflow_walks_ancestors_and_wildcard_proto() {
     let v4 = fn_body(BPF_C, "egress_skb_lpm_lookup_v4(");
-    let v4_ext = fn_body(BPF_C, "lpm_skb_ext_v4_cb(__u32 idx, void *ctx)");
     assert!(
-        v4.contains("if (!x.deny && ext_overflow)")
-            && v4.contains("bpf_loop(9, lpm_skb_ext_v4_cb, &x, 0);")
-            && v4_ext.contains("bpf_skb_ancestor_cgroup_id(skb, lvl)")
-            && v4_ext.contains("if (idx == 8)")
-            && v4_ext.contains("egress_lpm_wildcard_deny_v4(anc, addr4, now_ns)")
-            && v4_ext.contains("if (r)"),
-        "R12-H-02: egress_skb_lpm_lookup_v4 ext_overflow must check ancestors and wildcard proto 0"
+        v4.contains("R17-T1-02")
+            && v4.contains("for (int idx = 0; idx < 9; idx++)")
+            && v4.contains("if (idx == 8) anc = 0;")
+            && v4.contains("bpf_skb_ancestor_cgroup_id(skb, 8u - (__u32)idx)")
+            && v4.contains("egress_state_merge(st,")
+            && v4.contains("egress_lpm_probe_v4(anc, addr, proto_ext, now_ns)")
+            && v4.contains("return egress_state_result(st);")
+            && !v4.contains("bpf_loop("),
+        "R12-H-02: egress_skb_lpm_lookup_v4 must merge ancestors and carry ext_overflow into rule evaluation"
+    );
+    assert!(
+        BPF_C.contains("R12-H-02:")
+            && BPF_C.contains("wm = lpm_o32(ext & den & not_exp);")
+            && BPF_C.contains("__u64 proto_ext = (((__u64)ext_overflow) << 32) | (__u64)proto_port;"),
+        "R12-H-02: ext_overflow must enable wildcard DENY matching for unexpired rules"
     );
     let exact = fn_body(BPF_C, "egress_pkt_exact(");
     assert!(
@@ -166,17 +178,28 @@ fn wave3_on_exit_reaps_task_taint_before_cfg_exec_emit_gate() {
 fn r17_t1_02_leaf_allow_does_not_bypass_ancestor_deny_or_ext_overflow() {
     for fn_name in ["egress_skb_lpm_lookup_v4(", "egress_skb_lpm_lookup_v6("] {
         let raw = fn_body(BPF_C, fn_name);
-        let end = raw.find("return best_allow;").expect("must end with return best_allow;");
+        let end = raw
+            .find("return egress_state_result(st);")
+            .expect("must end with return egress_state_result(st);");
         let body = &raw[..end];
         assert!(
-            body.contains("best_allow"),
-            "R17-T1-02: {fn_name} must track best_allow instead of returning early on leaf ALLOW"
+            BPF_C.contains("R17-T1-02")
+                && body.contains("for (int idx = 0; idx < 9; idx++)")
+                && body.contains("if (idx == 8) anc = 0;")
+                && body.contains("egress_state_merge(st,")
+                && body.contains("egress_lpm_probe_v")
+                && !body.contains("if (r)"),
+            "R17-T1-02: {fn_name} must keep scanning ancestors and merge state under deny-wins"
         );
         assert!(
             !body.contains("IPPROTO_TCP") && !body.contains("IPPROTO_UDP"),
             "R17-T1-02: {fn_name} must not repeat redundant TCP/UDP ext_overflow probes"
         );
     }
+    assert!(
+        BPF_C.contains("wm = lpm_o32(ext & den & not_exp);"),
+        "R17-T1-02: ext_overflow wildcard DENY must be folded into deny-wins rule evaluation"
+    );
 }
 
 #[test]

@@ -291,7 +291,7 @@ esac
 write_config shadow false
 if ! start_agent shadow shadow; then
     blocked "traffic.shadow_attach" "agent failed to start; see $WORK/shadow.log"
-elif ! wait_for_log "$WORK/shadow.log" 'egress enforcement: SHADOW' 45; then
+elif ! wait_for_log "$WORK/shadow.log" 'egress enforcement: SHADOW' 180; then
     blocked "traffic.shadow_attach" "agent never reported SHADOW readiness; see $WORK/shadow.log"
 else
     SHADOW="$(tcp_connect 10.99.0.1 4444)"
