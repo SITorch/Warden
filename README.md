@@ -164,14 +164,6 @@ No. WARDEN is pre-release software and is **not production-qualified**. Evaluate
 
 WARDEN is distributed under the [GPL-2.0-only](LICENSE) license. Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-
-
-### Current source candidate
-
-The repository currently identifies its source as **WARDEN v0.1.0-rc.14**, an unpublished and untagged Release Candidate 14. This is a source-candidate identifier, not a published release or a production-readiness claim. The embedded eBPF inventory contains **90 program entries** (symbols) representing **75 logical programs**; this includes **9 fentry fast-path trampolines**, alongside the documented cross-kernel ABI variants. See the [technical reference](README_TECHNICAL_REFERENCE.md) and [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for the exact inventory and qualification boundaries.
-
-The open-source WARDEN Agent is licensed under GPL-2.0-only. **WARDEN Cloud is a separate proprietary product**; the Agent repository contains its optional client-side integration, not the proprietary Cloud control plane.
-
 ## Project status
 
 WARDEN is pre-release software and is **not production-qualified**. Features, kernel coverage, and operational behavior may change. Use a controlled evaluation environment, keep observe-first defaults during initial testing, and test any response or enforcement capability only on an isolated system with a reliable recovery path.
