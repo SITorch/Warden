@@ -4,11 +4,15 @@
 # outage, one SIGHUP and one graceful restart, then writes RESULT.txt.
 #
 # The plan and every acceptance criterion are fixed in
-# docs/release/RC14_SOAK_PLAN.md before this script is started. RC13_SOAK_PLAN.md
+# docs/release/RC14_SOAK_PLAN_REBUILT.md for the rebuilt artifact before this
+# script is started. RC14_SOAK_PLAN.md is the historical pre-registration for
+# artifact 8d7a2ddc...; that soak was ABORTED before completion on soak.memory
+# (raw partial evidence in evidence/rc14-soak-24h-aborted/). RC13_SOAK_PLAN.md
 # is the historical rc.13 pre-registration only; RC12_SOAK_PLAN.md,
 # RC10_SOAK_PLAN.md, RC8_SOAK_PLAN.md, RC6_SOAK_PLAN.md, RC2_SOAK_PLAN.md and
-# RC3_SHORT_SOAK_DEVIATION.md are the historical records. The rc.14 soak is
-# NOT_RUN until RC14_SOAK_PLAN.md's run is started on the disposable guest.
+# RC3_SHORT_SOAK_DEVIATION.md are the historical records. The rebuilt rc.14
+# soak is NOT_RUN until RC14_SOAK_PLAN_REBUILT.md's run starts on the
+# disposable guest.
 #
 # Usage (on the disposable guest, as root):
 #   nohup bash run-soak.sh --duration 86400 >out/nohup.log 2>&1 &
@@ -21,12 +25,15 @@ WARDEN=${WARDEN:-/usr/local/bin/warden-soak}
 CONFIG=${CONFIG:-/etc/warden-soak/soak.toml}
 # 0.1.0-rc.14 unpublished, unqualified portable candidate binary built from this
 # tree with Zig targeting glibc 2.34 (highest required symbol GLIBC_2.34),
-# embedding the rebuilt eBPF object 78e64fe5... / FNV-1a 7cc7028511f5bce3
-# (2,190,632 bytes; source digest 140beb3c...; 30 BPF-LSM hooks). The rc.14 24 h
-# soak is pre-registered in docs/release/RC14_SOAK_PLAN.md and is NOT_RUN until
+# embedding the rebuilt eBPF object 78e64fe578828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90 / FNV-1a 7cc7028511f5bce3
+# (2,190,632 bytes; source digest 140beb3c...; 30 BPF-LSM hooks). It adds glibc
+# allocator threshold pinning, periodic malloc_trim, and exact-sized spool
+# record bodies so freed process-identity tables and delivery-queue bursts stay
+# bounded in memory and return to the kernel. The rebuilt rc.14 24 h soak is
+# pre-registered in docs/release/RC14_SOAK_PLAN_REBUILT.md and is NOT_RUN until
 # that plan's run starts. Historical rc.8/rc.10/rc.12/rc.13 soak plans/results
-# are historical only; no soak has run on rc.14.
-EXPECTED_SHA=8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
+# are historical only.
+EXPECTED_SHA=71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2
 SINK_PORT=18080
 
 DURATION=86400

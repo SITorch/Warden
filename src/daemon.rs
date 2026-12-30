@@ -60,6 +60,52 @@ const LOG_THROTTLE_WINDOW: Duration = Duration::from_secs(10);
 /// responsive between events, long enough not to spin.
 const POLL_SLICE_MS: i32 = 500;
 
+/// How often the daemon asks the allocator to return free heap pages to the
+/// kernel. Bounded data structures (process identities, delivery queues) grow
+/// and shrink repeatedly; keeping freed pages resident makes RSS look like a
+/// leak even when live memory is flat. Ten seconds matches the existing
+/// protection refresh cadence and bounds the heap pages touched by the
+/// event-processing churn between trims.
+const ALLOCATOR_TRIM_INTERVAL: Duration = Duration::from_secs(10);
+
+/// Pin glibc's allocator thresholds for a long-running daemon.
+///
+/// glibc raises its dynamic `M_MMAP_THRESHOLD` whenever a large `mmap`-backed
+/// block is freed. A large hash table that was `mmap`-backed on first growth
+/// can therefore be allocated from the `brk` heap on a later resize and remain
+/// resident after it is replaced (the same happens to a drained delivery-queue
+/// burst). Pinning the mmap and trim thresholds at their defaults disables that
+/// dynamic raise, so large transient allocations are individually unmapped and
+/// the heap releases free top pages promptly. The periodic `malloc_trim(0)` in
+/// the event loop is a second boundary for multi-threaded arena remnants.
+///
+/// Returns `false` only if glibc rejects a threshold; allocation remains
+/// correct either way, so callers log and continue.
+#[cfg(target_env = "gnu")]
+fn tune_glibc_allocator() -> bool {
+    const THRESHOLD_BYTES: libc::c_int = 128 * 1024;
+    unsafe {
+        let mmap_ok = libc::mallopt(libc::M_MMAP_THRESHOLD, THRESHOLD_BYTES) != 0;
+        let trim_ok = libc::mallopt(libc::M_TRIM_THRESHOLD, THRESHOLD_BYTES) != 0;
+        mmap_ok && trim_ok
+    }
+}
+
+#[cfg(not(target_env = "gnu"))]
+fn tune_glibc_allocator() -> bool {
+    true
+}
+
+#[cfg(target_env = "gnu")]
+fn trim_allocator() {
+    unsafe {
+        let _ = libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(target_env = "gnu"))]
+fn trim_allocator() {}
+
 pub fn main() -> anyhow::Result<()> {
     let args = Args::parse(std::env::args().skip(1))?;
 
@@ -994,6 +1040,16 @@ fn broker_attach_spec(cfg: &Config) -> anyhow::Result<broker::AttachSpec> {
 }
 
 fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
+    // Fix allocator thresholds before worker threads and large tables exist;
+    // otherwise glibc's dynamic mmap-threshold adjustment can keep freed
+    // process-identity tables and delivery bursts in the heap for the life of
+    // the daemon.
+    if !tune_glibc_allocator() {
+        log::warn!(
+            "allocator: glibc rejected mmap/trim threshold pinning; relying on periodic malloc_trim"
+        );
+    }
+
     // Raise the memlock rlimit — older kernels charge BPF maps against it.
     bump_memlock();
 
@@ -1980,11 +2036,16 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
     let mut deferred_sighup: bool = false;
     let mut suppressed_sighups: u64 = 0;
     let mut broker_loss_reported = false;
+    let mut last_allocator_trim = Instant::now();
 
     main_loop_liveness.store(heartbeat::monotonic_now_ns(), Ordering::Relaxed);
     while !shutdown.load(Ordering::Relaxed) {
         // W8-M35: Record forward progress of the main eBPF event loop.
         main_loop_liveness.store(heartbeat::monotonic_now_ns(), Ordering::Relaxed);
+        if last_allocator_trim.elapsed() >= ALLOCATOR_TRIM_INTERVAL {
+            trim_allocator();
+            last_allocator_trim = Instant::now();
+        }
         // Policy reload on SIGHUP (with W7-04 flood rate-limiting & coalescing).
         // BUG-02: NEVER clear `cloud_emergency_disarmed` automatically on SIGHUP;
         // an emergency disarm is a sticky safety latch that must not be silently
@@ -2687,10 +2748,7 @@ fn run(cfg: Config, args: Args) -> anyhow::Result<()> {
                         yes_no(volume_emit),
                         detector.config().net_volume.interval_secs
                     );
-                    #[cfg(target_env = "gnu")]
-                    unsafe {
-                        let _ = libc::malloc_trim(0);
-                    }
+                    trim_allocator();
                     if !unapplied.is_empty() {
                         log::warn!(
                             "SIGHUP: NOT applied (restart required): {}. [bridge] and \

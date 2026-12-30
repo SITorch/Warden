@@ -734,6 +734,7 @@ impl Spool {
         self.file_bytes += need;
 
         line.pop();
+        line.shrink_to_fit();
         self.queued.push_back(Record {
             event_id: rec.event_id,
             body: line,
@@ -805,8 +806,11 @@ impl Spool {
 
         self.file_bytes = planned_bytes;
         let committed = fit.len();
-        for rec in fit {
+        for mut rec in fit {
             let is_prio = record_is_priority(&rec);
+            // Spooled bodies stay resident in the queue during an outage; keep
+            // them exact-sized so envelope capacity slack cannot inflate RSS.
+            rec.body.shrink_to_fit();
             self.queued.push_back(rec);
             self.queued_priority.push_back(is_prio);
         }
@@ -1311,8 +1315,9 @@ fn replay_records(text: &str) -> anyhow::Result<Vec<Record>> {
                  envelope"
             );
         }
-        let body = serde_json::to_vec(finding)
+        let mut body = serde_json::to_vec(finding)
             .with_context(|| format!("serialising dead-letter line {number}"))?;
+        body.shrink_to_fit();
         records.push(Record { event_id, body });
     }
     Ok(records)
@@ -1610,7 +1615,7 @@ impl Deliverer {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let body = match serde_json::to_vec(&bridge::envelope_with_health(
+        let mut body = match serde_json::to_vec(&bridge::envelope_with_health(
             &self.host, &event_id, f, action, &health,
         )) {
             Ok(b) => b,
@@ -1630,6 +1635,10 @@ impl Deliverer {
                 return event_id;
             }
         };
+        // `serde_json::to_vec` grows geometrically, so a 2 KiB envelope can
+        // retain a 4 KiB allocation. During a bridge outage those bodies queue
+        // in memory, so right-size each one to its exact envelope length.
+        body.shrink_to_fit();
 
         // The record owns its id; the journal line gets the same stable copy.
         let event_id_for_log = event_id.clone();
@@ -5136,6 +5145,38 @@ mod tests {
             spool.queued_priority.iter().copied().collect::<Vec<_>>(),
             expected_after,
             "queued_priority must drop the exact same indices as queued"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn spooled_bodies_are_right_sized_for_bounded_outage_memory() {
+        let dir = temp_dir("body-capacity");
+        let path = dir.join("bridge_spool.jsonl");
+        let mut spool = Spool::open(&path, 1 << 20).unwrap();
+
+        // Simulate a serialized envelope whose Vec grew geometrically and kept
+        // capacity far above its length.
+        let mut single = record("single");
+        single.body.reserve(4096);
+        assert!(single.body.capacity() > single.body.len());
+        spool.append(single).unwrap();
+        assert_eq!(
+            spool.queued[0].body.capacity(),
+            spool.queued[0].body.len(),
+            "single-append spool body must not retain capacity slack"
+        );
+
+        let mut batched = record("batched");
+        batched.body.reserve(4096);
+        assert!(batched.body.capacity() > batched.body.len());
+        let (committed, _, err) = spool.append_batch(vec![batched]);
+        assert_eq!((committed, err.is_some()), (1, false));
+        let last = spool.queued.back().unwrap();
+        assert_eq!(
+            last.body.capacity(),
+            last.body.len(),
+            "batch-append spool body must not retain capacity slack"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
