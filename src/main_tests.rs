@@ -1044,6 +1044,25 @@ fn wave4_compute_effective_arms_preserves_containment_and_emergency_disarm() {
 }
 
 #[test]
+fn allocator_return_policy_is_configured_for_long_running_daemon() {
+    let daemon_src = include_str!("daemon.rs");
+    assert!(
+        daemon_src.contains("libc::mallopt(libc::M_MMAP_THRESHOLD, THRESHOLD_BYTES)"),
+        "daemon must pin glibc's mmap threshold so freed large tables leave the heap"
+    );
+    assert!(
+        daemon_src.contains("libc::mallopt(libc::M_TRIM_THRESHOLD, THRESHOLD_BYTES)"),
+        "daemon must pin glibc's trim threshold so free heap pages are released promptly"
+    );
+    assert!(
+        daemon_src.contains("if last_allocator_trim.elapsed() >= ALLOCATOR_TRIM_INTERVAL"),
+        "daemon event loop must periodically call malloc_trim for arena remnants"
+    );
+    assert!(super::tune_glibc_allocator());
+    super::trim_allocator();
+}
+
+#[test]
 fn wave4_control_plane_invariants_expected_tgid_and_broker_loss() {
     let daemon_src = include_str!("daemon.rs");
     assert!(

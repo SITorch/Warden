@@ -5,8 +5,14 @@ status=`NOT_RUN — blocked; preparation only; no endpoint, tenant, credential, 
 > **Authorization gate.** Do not contact WardenCloud, SENTINEL, a production
 > endpoint, or any real host while executing this checklist. The item remains
 > `NOT_RUN` until every input in §2 is supplied in writing and the run is
-> explicitly authorized. Local loopback-fixture passes from the historical
-> rc.10 campaign are not production delivery and do not transfer to rc.14 (the historical rc.13 candidate `3e90970e…`, historical rc.12 candidate `c71522d2…` and historical rc.11 candidate `aff6aafa…` had no production delivery run and do not transfer either).
+> explicitly authorized. Local loopback-fixture passes — including the
+> 2026-12-31 rc.14 campaign Phase 1 runtime 3/3, Phase 2 posture/CIS 5/5 and
+> Phase 3 remote actions 51/51 against a local WardenCloud fixture on disposable
+> VMs, as well as the historical rc.10 campaign — are not production delivery
+> and do not transfer to this production row. The historical rc.13 candidate
+> `3e90970e…`, historical rc.12 candidate `c71522d2…` and historical rc.11
+> candidate `aff6aafa…` had no production delivery run and do not transfer
+> either.
 > Production remains **`NOT QUALIFIED`**.
 
 ## 1. Scope and evidence boundary
@@ -54,8 +60,8 @@ must redact them.
 ## 3. Pre-run preconditions (host-side, no network yet)
 
 1. Confirm candidate identity matches the recorded rc.14 values: binary
-   11,553,136 bytes / SHA-256
-   `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d` (portable
+   11,553,976 bytes / SHA-256
+   `71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2` (portable
    build with Zig 0.14.1 targeting glibc 2.34; highest required symbol
    `GLIBC_2.34`); object 2,190,632 bytes / SHA-256
    `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90` /

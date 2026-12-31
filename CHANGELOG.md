@@ -17,14 +17,17 @@ The candidate embeds the rebuilt BPF object (2,190,632 bytes, SHA-256
 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a
 `7cc7028511f5bce3`, source digest
 `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867`; 84
-program sections / 90 program symbols / 75 logical programs). An unpublished,
-unqualified portable candidate binary (`target/release/warden`, 11,553,136
+program sections / 90 program symbols / 75 logical programs). The current
+unpublished, unqualified portable candidate binary (`target/release/warden`,
+11,553,976
 bytes, SHA-256
-`8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`, built
+`71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2`, built
 with Zig 0.14.1 targeting glibc 2.34, highest required symbol `GLIBC_2.34`,
 dynamically linked only to `libc` and `libm`; no `libgcc_s`,
 `libssl`/`libcrypto` linkage) reports
 `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`.
+The earlier 11,553,136-byte `8d7a2ddc…` binary is superseded and does not
+transfer any evidence.
 
 ### Added
 
@@ -52,35 +55,51 @@ dynamically linked only to `libc` and `libm`; no `libgcc_s`,
 
 ### Verification
 
-The earlier fresh five-kernel guest matrix was executed on the since-superseded
-rc.14 artifact `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`
-and object `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`
-in disposable VMs on 2026-12-29 and failed overall: 3 PASS / 2 FAIL (1,258
-PASS / 2 FAIL / 0 BLOCKED). Debian 12, Ubuntu 22.04 and Ubuntu 24.04 passed
-252/0/0 each; Debian 13 and Rocky Linux 9.9 failed 251/1/0 each solely on
-`privileged.xdp_cgroup` (`xdp_cgroup_privileged` loading `warden_egress_pkt`,
-verifier `ENOSPC`/`StorageFull`). That raw record is preserved under
-`evidence/rc14-kernel-matrix/` and does not transfer to the rebuilt object.
+On the current 11,553,976-byte artifact / `78e64fe5…` object, the 2026-12-31
+qualification campaign and standalone rows recorded: five-kernel guest matrix
+`PASS` 5/5 in five fresh disposable VMs (all deleted after the run; no
+protected VM touched) — Debian 12 (`6.1.0-60-amd64`), Debian 13
+(`6.12.122+deb13-amd64`), Rocky Linux 9.9 (`5.14.0-741.38.1.el9_9.x86_64`),
+Ubuntu 22.04 (`5.15.0-217-generic`) and Ubuntu 24.04 (`6.8.0-163-generic`),
+each 252 PASS / 0 FAIL / 0 BLOCKED (row 18, egress 14, inode_guard 16,
+kill_responder 9, lsm_hook 195 PASS + 1 explicit `NOT_RUN` containment-armed
+line; all harness rc=0), total 1,260 PASS / 0 FAIL / 0 BLOCKED; evidence
+`evidence/rc14-kernel-matrix-71248152/`. Standalone exhaustive egress `PASS`
+96/0/0 (`evidence/rc14-standalone-egress-deb13/`), standalone kill-responder
+edge matrix `PASS` 49/0/0 (`evidence/rc14-standalone-kill-responder-deb13/`),
+bare-host `PASS` 57/0/0/0 (`evidence/rc14-bare-host-rebuilt/`), clean-host
+`PASS` 84/0/0/0 across reboot (`evidence/rc14-clean-host-rebuilt/`), and the
+pre-registered synthetic 24 h soak `PASS` 15/15 criteria
+(`evidence/rc14-soak-24h-rebuilt/`; plan `docs/release/RC14_SOAK_PLAN_REBUILT.md`
+SHA-256 `8acfbbab21c951aa86fd85895a20ed3fb4c4e204f648f0ca996d07f0a8f50242`
+unchanged). Campaign Phase 1 runtime `PASS` 3/3, Phase 2 posture/CIS `PASS`
+5/5, Phase 3 remote actions `PASS` 51/51, Wave-5 hardening `PASS` 28/28, and
+the Phase 4 bounded local harness `PASS` smoke 47/47 and full 141/141 (3
+repeats, 0 blocked, 0 mismatches; official adjudication and external SENTINEL
+`NOT_RUN`).
 
-Focused validation on the rebuilt artifact/object in fresh disposable VMs
-(deleted after the run) passed `xdp_cgroup_privileged` and
-`preopened_fd_guard` (1 passed / 0 failed each) on Debian 13
-(`6.12.122+deb13-amd64`) and Rocky Linux 9.9
-(`5.14.0-741.38.1.el9_9.x86_64`); evidence
-`evidence/rc14-verifier-fix-validation/`. The full five-kernel guest matrix
-was then executed on the rebuilt artifact/object in five fresh disposable VMs
-(all deleted after the run; no protected VM touched) and passed all five rows:
-Debian 12 (`6.1.0-59-amd64`), Debian 13 (`6.12.122+deb13-amd64`), Rocky Linux
-9.9 (`5.14.0-741.38.1.el9_9.x86_64`), Ubuntu 22.04 (`5.15.0-217-generic`) and
-Ubuntu 24.04 (`6.8.0-163-generic`), each 252 PASS / 0 FAIL / 0 BLOCKED (row 18,
-egress 14, inode_guard 16, kill_responder 9, lsm_hook 195 PASS + 1 explicit
-`NOT_RUN` containment-armed line; all harness rc=0), total 1,260 PASS / 0 FAIL
-/ 0 BLOCKED; evidence `evidence/rc14-kernel-matrix-rebuilt/`. Standalone
-exhaustive egress and kill-responder edge matrices, bare-host row, clean-host
-row, campaign Phases 1–4, live production delivery, E-09 forced insert refusal,
-official Phase 4 adjudication, 24 h soak and 24 h real-environment measurement
-remain `NOT_RUN` on the rebuilt artifact/object. Historical rc.13 and earlier
-evidence applies only to its own artifact/object and does not transfer.
+**Phase 2 containment is a genuine product `FAIL`** (`164 PASS / 2 FAIL / 0
+BLOCKED`, exit 1, 1 retained note, cleanup PASS;
+`evidence/rc14-qualification-campaign/phase2-containment/`):
+`contain.egress.tcp4_lifeline` and `contain.egress.tcp6_lifeline` failed
+because an operator extra `lifeline_cidrs` egress destination returned `EPERM`
+instead of `OK` while containment was armed; ingress and cloud exact-tuple
+lifelines passed. Raw attempts 1–3 and `AMENDMENT_PHASE2_CONTAINMENT.md` are
+preserved; no assertion was weakened. Fixing it changes the
+artifact/object/source identity and requires full requalification. Live
+production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official
+Phase 4 adjudication, 24 h real-environment measurement, the explicit
+per-guest containment-armed `lsm/socket_create` check (5 total) and the
+standalone/bare-host thirty-hook matrix remain `NOT_RUN` on the current
+Release Candidate 14 object.
+
+Historical records — the superseded rc.14 artifact `25208d21…` / object
+`aa3449fd…` failed matrix (`evidence/rc14-kernel-matrix/`), the historical
+`8d7a2ddc…`/11,553,136-byte artifact matrix PASS
+(`evidence/rc14-kernel-matrix-rebuilt/`), focused validation
+(`evidence/rc14-verifier-fix-validation/`) and aborted soak
+(`evidence/rc14-soak-24h-aborted/`), and historical rc.13 and earlier
+evidence — apply only to their own artifacts/objects and do not transfer.
 Production remains `NOT QUALIFIED`.
 
 ## [0.1.0-rc.13] — 2026-12-28

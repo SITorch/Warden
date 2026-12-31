@@ -1,10 +1,10 @@
 # WARDEN-PRQ-01 — Phase 5 Kernel / Distribution Compatibility Matrix
 
-status=`NOT_QUALIFIED — Release Candidate 14 source candidate (unpublished, untagged, unqualified): current object rebuilt to fix the privileged.xdp_cgroup verifier ENOSPC failure; the full five-kernel guest matrix on the rebuilt artifact/object PASSed all five rows (Debian 12 6.1.0-59-amd64, Debian 13 6.12.122+deb13-amd64, Rocky Linux 9.9 5.14.0-741.38.1.el9_9.x86_64, Ubuntu 22.04 5.15.0-217-generic and Ubuntu 24.04 6.8.0-163-generic; 252 PASS / 0 FAIL / 0 BLOCKED per guest; 1,260 PASS / 0 FAIL / 0 BLOCKED total; evidence/rc14-kernel-matrix-rebuilt/, with the earlier focused disposable-VM validation in evidence/rc14-verifier-fix-validation/); the earlier five-kernel matrix executed on the superseded object aa3449fd… / artifact 25208d21… failed 3 PASS / 2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED) and is preserved as historical evidence; standalone exhaustive egress, standalone kill-responder edge matrix, bare-host, clean-host installer/operator, live production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h soak and 24 h real-environment false-positive/availability row are NOT_RUN on the current Release Candidate 14 artifact/object; production remains NOT QUALIFIED; historical rc.13/rc.12/rc.11/rc.10/rc.9/rc.8 and earlier evidence applies only to its own artifacts/objects and does not transfer`
+status=`NOT_QUALIFIED — Release Candidate 14 source candidate (unpublished, untagged, unqualified): current artifact 71248152… (11,553,976 bytes) embeds object 78e64fe5… (2,190,632 bytes); the 2026-12-31 qualification campaign on this artifact/object produced five-kernel guest matrix PASS 5/5 (252 PASS / 0 FAIL / 0 BLOCKED per guest; 1,260 / 0 / 0 total; evidence/rc14-kernel-matrix-71248152/), standalone exhaustive egress PASS 96/0/0, standalone kill-responder edge matrix PASS 49/0/0, bare-host PASS 57/0/0/0, clean-host PASS 84/0/0/0 across reboot, synthetic 24 h soak PASS 15/15 criteria (evidence/rc14-soak-24h-rebuilt/), Phase 1 runtime 3/3 PASS, Phase 2 posture/CIS 5/5 PASS, Phase 3 remote actions 51/51 PASS, Wave-5 28/28 PASS and Phase 4 bounded local harness 141/141 PASS; Phase 2 containment final result is FAIL (164 PASS / 2 FAIL / 0 BLOCKED) with genuine product failures contain.egress.tcp4_lifeline and contain.egress.tcp6_lifeline (operator extra lifeline_cidrs egress blocked); live production WardenCloud/SENTINEL delivery, official Phase 4 TP/FN/TN/FP adjudication, E-09 forced map_full live insert refusal, 24 h real-environment false-positive/availability measurement, the explicit per-guest containment-armed lsm.socket_create check and the standalone/bare-host thirty-hook matrix remain NOT_RUN on the current Release Candidate 14 artifact/object; production remains NOT QUALIFIED; historical 8d7a2ddc… (11,553,136 bytes) and all earlier rc.14/rc.13/rc.12/rc.11/rc.10/rc.9/rc.8 and earlier evidence applies only to its own artifacts/objects and does not transfer`
 
 version warden 0.1.0-rc.14
 
-artifact 8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
+artifact 71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2
 
 The current candidate is `warden 0.1.0-rc.14`, an **unpublished, untagged and
 unqualified** source candidate. Its embedded eBPF object is rebuilt for
@@ -30,38 +30,32 @@ supervisor, example plugins and webhook notifier) and installer hardening; it
 keeps the rc.13 one-command installer, the rc.12 Wave-19 fixes and hardening,
 and the `ProcessIdentityEngine` tombstone-debt compaction fix in
 `src/process_identity.rs` (regression test
-`records_table_stays_bounded_under_eviction_churn`). An unpublished,
-unqualified portable candidate binary was built once from this tree with Zig
-0.14.1 targeting glibc 2.34 (highest required symbol `GLIBC_2.34`;
-dynamically linked only to `libc.so.6` and `libm.so.6`; no `libgcc_s`,
-`libssl`/`libcrypto` linkage): `target/release/warden`, 11,553,136 bytes,
-SHA-256
-`8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`, reporting
+`records_table_stays_bounded_under_eviction_churn`). The current unpublished,
+unqualified portable candidate binary built from this tree with Zig 0.14.1
+targeting glibc 2.34 (highest required symbol `GLIBC_2.34`; dynamically linked
+only to `libc.so.6` and `libm.so.6`; no `libgcc_s`, `libssl`/`libcrypto`
+linkage) is `target/release/warden`, 11,553,976 bytes, SHA-256
+`71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2`, reporting
 `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`.
-It is not tagged, packaged, published or recorded as a qualification artifact.
+It is not tagged, packaged, published or recorded as a qualified release
+artifact. The earlier `8d7a2ddc…` binary (11,553,136 bytes) is historical and
+superseded; it embedded the same object and source digest but does not transfer
+qualification to the current artifact.
 
-The earlier fresh five-kernel guest matrix was executed on the since-superseded
-rc.14 artifact `25208d210e6592b3ea354b6eb3320e4da82c91767e41cc81185b9ac660dee4a1`
-and object `aa3449fdb4c269a7e8620a21f07ace659a955b204ae85580dc4bff1ba0c7a2de`
-and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED; Debian 13
-and Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup` with verifier
-`ENOSPC`/`StorageFull`). Its raw record is preserved under
-`evidence/rc14-kernel-matrix/` and §1.2.1 and does not transfer to the rebuilt
-object. On the rebuilt object, focused validation in fresh disposable VMs
-(deleted after the run) passed `xdp_cgroup_privileged` and
-`preopened_fd_guard` on both Debian 13 (`6.12.122+deb13-amd64`) and Rocky Linux
-9.9 (`5.14.0-741.38.1.el9_9.x86_64`) (1 passed / 0 failed each; raw evidence
-`evidence/rc14-verifier-fix-validation/`). The full five-kernel guest matrix
-was then executed on the rebuilt artifact/object in five fresh disposable VMs
-(deleted after each row; only protected VMs remained) and passed all five rows
-(Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu 24.04): 252 PASS
-/ 0 FAIL / 0 BLOCKED per guest, 1,260 PASS / 0 FAIL / 0 BLOCKED total
-(`evidence/rc14-kernel-matrix-rebuilt/`; §1.2.2). The standalone exhaustive
-egress matrix, standalone kill-responder edge matrix, bare-host row,
-clean-host installer/operator row, campaign Phases 1–4, live production
-delivery, E-09 forced insert refusal, official Phase 4 adjudication, 24 h soak
-and 24 h real-environment row remain `NOT_RUN` on the rebuilt artifact/object;
-production remains `NOT QUALIFIED`. Historical rc.13 (candidate artifact
+The 2026-12-31 campaign, matrix, standalone, bare-host, clean-host and
+synthetic soak rows executed on the current `71248152…` artifact / `78e64fe5…`
+object are recorded in §1.2.3, §1.2.4 and §1.3. Phase 2 containment remains a
+genuine product **`FAIL`**: `contain.egress.tcp4_lifeline` and
+`contain.egress.tcp6_lifeline` failed because an operator extra `lifeline_cidrs`
+egress destination was blocked while containment was armed (final `164 PASS /
+2 FAIL / 0 BLOCKED`, exit 1; `evidence/rc14-qualification-campaign/phase2-containment/`;
+raw attempts and amendments preserved). Fixing that behavior changes the
+artifact/object/source digest and requires full requalification. The earlier
+five-kernel guest matrix on the superseded rc.14 object `aa3449fd…` / artifact
+`25208d21…` failed overall (3 PASS / 2 FAIL) and is preserved as historical
+evidence in §1.2.1 and `evidence/rc14-kernel-matrix/`. The `8d7a2ddc…`
+five-kernel matrix PASS is historical in §1.2.2 and
+`evidence/rc14-kernel-matrix-rebuilt/`. Historical rc.13 (candidate artifact
 `3e90970e…` and unchanged object `45d1cd2f…`), rc.12 (candidate artifact
 `c71522d2…` and unchanged object `45d1cd2f…`), rc.11 (candidate artifact
 `aff6aafa…` and unchanged object `45d1cd2f…`) candidates, rc.10 evidence
@@ -71,18 +65,18 @@ clean-host rows, campaign Phases 1–4 closeout and its completed 24 h soak
 evidence apply only to those historical artifacts/objects and must not be
 carried forward as qualification of the current Release Candidate 14 object.
 
-## 1. Release Candidate 14 current candidate (unpublished, untagged, unqualified; verifier-fix rebuild; full five-kernel guest matrix PASS 5/5, 1,260/0/0; remaining rows NOT_RUN)
+## 1. Release Candidate 14 current candidate (unpublished, untagged, unqualified; completed 2026-12-31 campaign with Phase 2 containment FAIL; production NOT QUALIFIED)
 
 ### 1.1 Identity and build boundary
 
 | Item | State |
 | :--- | :--- |
-| Version | `0.1.0-rc.14` (unpublished, untagged source candidate; not a qualification artifact) |
-| Portable candidate binary | Unpublished, unqualified portable candidate binary built once from this tree with Zig 0.14.1 targeting glibc 2.34 (highest required symbol `GLIBC_2.34`; dynamically linked only to `libc.so.6` and `libm.so.6`; no `libgcc_s`/`libssl`/`libcrypto` linkage): `target/release/warden`, 11,553,136 bytes, SHA-256 `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`, reporting `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`; not tagged, packaged or published |
+| Version | `0.1.0-rc.14` (unpublished, untagged source candidate; not a qualified release artifact) |
+| Portable candidate binary | Current unpublished, unqualified portable candidate binary built from this tree with Zig 0.14.1 targeting glibc 2.34 (highest required symbol `GLIBC_2.34`; dynamically linked only to `libc.so.6` and `libm.so.6`; no `libgcc_s`/`libssl`/`libcrypto` linkage): `target/release/warden`, 11,553,976 bytes, SHA-256 `71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2`, reporting `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`; not tagged, packaged or published. The prior `8d7a2ddc…` 11,553,136-byte binary is historical and does not transfer |
 | Embedded eBPF object | Verifier-fix rebuild for 5.14/5.15 and 6.8 compatibility and `warden_egress_pkt` verifier budget: 2,190,632 bytes, object SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a `7cc7028511f5bce3`; 84 program sections / 90 program symbols / 75 logical programs (32 observational sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2 `cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI variants and 9 `fentry` trampolines); 42 maps including new per-CPU array `egress_pkt_scratch`; existing map names/keys/layouts unchanged |
 | Provenance stamp | `bpf/.built-from` source digest `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867` |
-| Source changes | Verifier-compatible guard programs for Linux 5.14/5.15 and 6.8 (restored `guard_fd_inode` sentinel + `WARDEN_ACCESS_NO_EMIT`, guarded `warden_guard_file_ioctl`, flattened bounded `warden_netlink_msg_has_xdp` walk), root-cause fix for `privileged.xdp_cgroup` verifier ENOSPC (per-CPU scratch tuple across `warden_egress_pkt` parse/observe/exact/LPM phases), out-of-process plugin system (`src/plugins/`), installer hardening; keeps rc.13 one-command installer, rc.12 Wave-19 fixes/hardening and `ProcessIdentityEngine` tombstone-debt compaction fix |
-| Qualification artifact | None published or recorded as a release qualification artifact. The full five-kernel guest matrix on this rebuilt artifact/object PASSed all five guest rows (252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED total; `evidence/rc14-kernel-matrix-rebuilt/`; §1.2.2); focused disposable-VM validation (`evidence/rc14-verifier-fix-validation/`) is subsumed by the full matrix; standalone egress, standalone kill-responder edge matrix, bare-host, clean-host, campaign phases, live production delivery, E-09, official Phase 4 adjudication, 24 h soak and 24 h real-environment rows remain `NOT_RUN`; production remains **`NOT QUALIFIED`** |
+| Source changes | Verifier-compatible guard programs for Linux 5.14/5.15 and 6.8 (restored `guard_fd_inode` sentinel + `WARDEN_ACCESS_NO_EMIT`, guarded `warden_guard_file_ioctl`, flattened bounded `warden_netlink_msg_has_xdp` walk), root-cause fix for `privileged.xdp_cgroup` verifier ENOSPC (per-CPU scratch tuple across `warden_egress_pkt` parse/observe/exact/LPM phases), out-of-process plugin system (`src/plugins/`), installer hardening; keeps rc.13 one-command installer, rc.12 Wave-19 fixes/hardening, `ProcessIdentityEngine` tombstone-debt compaction fix and the daemon RSS/soak work represented by the current candidate binary |
+| Qualification artifact | None published or recorded as a qualified release artifact. The current `71248152…` artifact completed the 2026-12-31 local/disposable-VM campaign and synthetic soak with a genuine Phase 2 containment `FAIL` (two lifeline checks) and remaining `NOT_RUN` rows (§1.2, §1.2.3, §1.2.4); production remains **`NOT QUALIFIED`** |
 
 The host default `cargo build --release --locked` build on this host still
 requires `GLIBC_2.39`; it is a host-built local build only and is not the
@@ -92,27 +86,32 @@ is a build-provenance statement only, not qualification. Any artifact or object
 change invalidates this rc.14 identity and requires all qualification evidence
 to be rerun from scratch on the new pair.
 
-### 1.2 Qualification rows on the rebuilt Release Candidate 14 object
+### 1.2 Qualification rows on the current Release Candidate 14 artifact/object
 
 | Row | Status | Boundary |
 | :--- | :--- | :--- |
-| Five guest-kernel rows (Debian 12, Debian 13, Rocky Linux 9.9 / 5.14, Ubuntu 22.04 / 5.15, Ubuntu 24.04 / 6.8) | `PASS` 5/5 rows on rebuilt artifact/object (252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED total) | Executed 2026-12-29 in five fresh disposable VMs (one row per guest; each VM deleted after its row; all five deleted; no protected VM touched) with all four rebuilt portable testbins (§1.3.1): `guest_row.sh` 18, `phase6_privileged_validation.sh` 14, `inode_guard_live.sh` 16, `kill_responder_live.sh` 9 and `lsm_hook_matrix.py` 195 PASS + 1 explicit `NOT_RUN` containment-armed line per guest; all harness rc=0. Evidence `evidence/rc14-kernel-matrix-rebuilt/` (§1.2.2). The earlier run on superseded artifact `25208d21…` / object `aa3449fd…` failed 3 PASS / 2 FAIL (1,258 PASS / 2 FAIL / 0 BLOCKED) and is preserved at `evidence/rc14-kernel-matrix/` and §1.2.1; it does not transfer |
-| Focused verifier-fix validation (Debian 13, Rocky Linux 9.9) | `PASS` (focused; subsumed by full matrix) | Fresh disposable VMs on rebuilt artifact/object: `xdp_cgroup_privileged --ignored` passed 1/0 on both kernels; `preopened_fd_guard --ignored` passed 1/0 on both kernels; VMs deleted after run; evidence `evidence/rc14-verifier-fix-validation/`. Subsumed by the five-guest matrix PASS in §1.2.2, not a substitute for it |
-| Armed egress attach and standalone exhaustive egress matrix | Guest-row armed egress `PASS` 14/14 per guest on rebuilt artifact/object; standalone exhaustive egress matrix `NOT_RUN` | `phase6_privileged_validation.sh` passed 14/14 in each of the five rebuilt-matrix guest rows (70 check lines total; `evidence/rc14-kernel-matrix-rebuilt/`); standalone `egress_matrix_live.py` exhaustive matrix (96 checks) not executed on the rebuilt artifact/object |
-| Per-hook BPF-LSM armed matrix (thirty hooks) | Guest-row matrix `PASS` 195 per guest + 1 explicit `NOT_RUN` containment-armed line per guest; standalone/bare-host matrix `NOT_RUN` | `lsm_hook_matrix.py` in each of the five rebuilt-matrix guest rows: 195 PASS / 0 FAIL, all 30 hooks attached, plus one explicit `NOT_RUN` containment-armed check per guest (975 PASS total across guests); no standalone or bare-host matrix was run on the rebuilt object |
-| Standalone kill-responder edge matrix | Guest-row baseline `PASS` 9/9 per guest on rebuilt artifact/object; standalone 49-check edge matrix `NOT_RUN` | `kill_responder_live.sh` passed 9/9 in each of the five rebuilt-matrix guest rows (45 check lines total; `evidence/rc14-kernel-matrix-rebuilt/`); standalone edge matrix (`kill_responder_matrix_live.py`, 49 checks) not executed on the rebuilt artifact/object |
-| Bare-host qualification row | `NOT_RUN` on rebuilt artifact/object | Not executed on the rebuilt artifact/object |
-| Clean-host installer/operator row | `NOT_RUN` on rebuilt artifact/object | Not executed on the rebuilt artifact/object |
-| Qualification campaign Phases 1–4 (live WardenCloud E2E, containment, remote actions, posture/CIS, Wave-5 OS hardening/tracefs, Phase 4 FPFN) | `NOT_RUN` | No rc.14 campaign phase has been executed |
-| Live production WardenCloud/SENTINEL delivery | `NOT_RUN` | No authorized production endpoint, tenant, credentials, CA or egress permission |
-| E-09 forced `map_full` live insert refusal | `NOT_RUN` | Not executed on the rc.14 object |
-| Official Phase 4 TP/FN/TN/FP adjudication | `NOT_RUN` / unresolved | No independent adjudication workflow, rule, credentials or evidence class authorization exists |
-| 24 h synthetic soak | `NOT_RUN` | No rc.14 soak has been started and no rc.14 soak preregistration exists; historical rc.10 soak completed `FAIL` solely on `soak.memory` (+27.4% vs the unchanged ≤25% bound; other 14 criteria `PASS`) and does not transfer |
-| 24 h real-environment false-positive/availability measurement | `NOT_RUN` | No real-environment target or credentials supplied |
+| Five guest-kernel rows (Debian 12, Debian 13, Rocky Linux 9.9 / 5.14, Ubuntu 22.04 / 5.15, Ubuntu 24.04 / 6.8) | `PASS` 5/5 rows (252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED total) | Executed 2026-12-31 in five fresh disposable VMs (all deleted after the run; no protected VM touched) with the current testbins (§1.3.1): `guest_row.sh` 18, `phase6_privileged_validation.sh` 14, `inode_guard_live.sh` 16, `kill_responder_live.sh` 9 and `lsm_hook_matrix.py` 195 PASS + 1 explicit `NOT_RUN` containment-armed line per guest; all harness rc=0. Evidence `evidence/rc14-kernel-matrix-71248152/` (§1.2.3) |
+| Phase 1 live WardenCloud E2E runtime tests | `PASS` 3/3, rc=0 | `live_cloud_e2e`, `live_cloud_freeze_thaw`, `phase2_posture_e2e` on one disposable Debian 13 VM against the local WardenCloud binary; `evidence/rc14-qualification-campaign/phase1-e2e/`. Local qualification runtime evidence only, not production delivery |
+| Phase 2 containment (`contain_host` / `lift_containment`) | **`FAIL` 164 PASS / 2 FAIL / 0 BLOCKED**, exit 1, 1 retained note, cleanup PASS | Genuine product failures `contain.egress.tcp4_lifeline` and `contain.egress.tcp6_lifeline`: operator extra `lifeline_cidrs` egress was blocked with `EPERM` during containment; ingress and cloud exact-tuple lifelines passed. Raw attempts 1–3 preserved under `evidence/rc14-qualification-campaign/phase2-containment-attempts/`; amendment `AMENDMENT_PHASE2_CONTAINMENT.md`; final evidence `phase2-containment/`. No assertion relaxed; fixing requires new artifact/object/source digest and full requalification |
+| Phase 2 posture upload and CIS audit | `PASS` 5/5, cleanup PASS | One disposable Debian 13 VM and local WardenCloud fixture; `evidence/rc14-qualification-campaign/phase2-posture-cis/` |
+| Phase 3 deep remote actions | `PASS` 51/51, cleanup PASS, rc=0 | Local WardenCloud loopback fixture on one disposable Debian 13 VM; raw attempts `phase3-remote-actions-attempts/` preserved (attempt 1 30 PASS / 21 FAIL, attempt 2 49 PASS / 2 FAIL), amendment `AMENDMENT_PHASE3_REMOTE_ACTIONS.md`; final `phase3-remote-actions/` |
+| Wave-5 OS hardening + tracefs live | `PASS` 28/28, cleanup PASS, rc=0 | One disposable UEFI Debian 13 VM; raw attempt 1 25 PASS / 2 FAIL preserved at `wave5-hardening-attempt1/`, amendment `AMENDMENT_WAVE5_HARDENING.md`; final `wave5-hardening/`. Report-only attestation: Warden never enrolls keys, edits bootloaders/kernel command lines, writes IMA policy or changes dm-verity tables |
+| Phase 4 bounded local FP/FN harness | `PASS` smoke 47/47 and full 141/141 (3 repeats; 0 blocked, 0 mismatches, cleanup/pins PASS, rc=0); official adjudication `NOT_RUN` | Full: detection 90 TP / 0 FN, adjudicated benign 33 TN / 0 FP, enforcement 48 TP / 0 FN, shadow allowed 24/24, A13 12/12; `evidence/rc14-qualification-campaign/phase4-fpfn-full/`, amendment `AMENDMENT_PHASE4_FPFN.md`; smoke attempt 1 preserved. Bounded harness evidence only; external SENTINEL and official Phase 4 TP/FN/TN/FP adjudication are `NOT_RUN` |
+| Full cgroup egress test matrix | `PASS` guest-row 14/14 per guest (70 total); standalone exhaustive `PASS` 96/0/0 | Standalone on one disposable Debian 13 guest `6.12.122+deb13-amd64`, evidence `evidence/rc14-standalone-egress-deb13/`; guest-row `phase6_privileged_validation.sh` 14/14 per guest in `evidence/rc14-kernel-matrix-71248152/`. E-09 forced `map_full` insert remains `NOT_RUN`; not a host-wide firewall or soak claim |
+| Armed kill responder matrix | `PASS` guest-row baseline 9/9 per guest (45 total), bare-host baseline 9/9, standalone edge matrix `PASS` 49/0/0 | Standalone edge matrix on one disposable Debian 13 guest `6.12.122+deb13-amd64`, evidence `evidence/rc14-standalone-kill-responder-deb13/`; PID-reuse, self/init and unproven/unverifiable identity branches remain unit-test-only; bare-host standalone edge matrix `NOT_RUN` |
+| Bare-host qualification row | `PASS` 57/0/0/0, host config unchanged | One fresh disposable Debian 13 VM `w-rc14-bare-deb13` on kernel `6.12.122+deb13-amd64`; evidence `evidence/rc14-bare-host-rebuilt/`. The 57-check row does not include the thirty-hook LSM matrix |
+| Clean-host install/service/reload/deadman row | `PASS` 84/0/0/0 (preboot 61 + postboot 23) across reboot | One fresh disposable Debian 13 VM; boot IDs `4e657301-c4fe-4e59-bc72-4505b9f1cc03` → `02ec36bb-7ec9-4021-aab1-a731c8bb664c`; evidence `evidence/rc14-clean-host-rebuilt/` |
+| Per-hook BPF-LSM armed matrix (thirty hooks) | Guest-row matrix `PASS` 195 per guest + 1 explicit `NOT_RUN` containment-armed line per guest (975 PASS total); standalone/bare-host matrix `NOT_RUN` | `lsm_hook_matrix.py` ran in all five guest rows (all 30 hooks attached; explicit `lsm.socket_create.containment_armed_denied` remains `NOT_RUN` per guest and is not counted as PASS; `evidence/rc14-kernel-matrix-71248152/`); no standalone or bare-host thirty-hook matrix has been run |
+| Canonical 24 h synthetic soak | `PASS` all 15/15 criteria | Pre-registered plan `docs/release/RC14_SOAK_PLAN_REBUILT.md` SHA-256 `8acfbbab21c951aa86fd85895a20ed3fb4c4e204f648f0ca996d07f0a8f50242` unchanged; one disposable Debian 13 VM `w-rc14-soak-rebuilt-deb13`; evidence `evidence/rc14-soak-24h-rebuilt/` and `docs/release/RC14_SOAK_RESULT.md`. Synthetic local sink only; not real-environment measurement or qualification |
+| Live production WardenCloud/SENTINEL delivery | `NOT_RUN` / `BLOCKED` | No authorized production endpoint, tenant, credentials, CA, egress permission or test-data permission; local loopback fixture runs are not production delivery |
+| E-09 forced `map_full` live insert refusal | `NOT_RUN` | Not executed on the rc.14 object; blocked by shipped capacity guards; requires a different object or injected diagnostic outside frozen paths |
+| Official Phase 4 TP/FN/TN/FP adjudication | `NOT_RUN` / unresolved | No independent adjudication workflow, rule, credentials or evidence-class authorization exists; bounded local harness counts are not official TP/FN/TN/FP evidence |
+| 24 h real-environment false-positive/availability measurement | `NOT_RUN` | No real-environment target, deployment or credentials supplied beyond the synthetic soak |
+| Tracefs grant long-duration exposure | `NOT_RUN` | Wave-5 verified the grant lifecycle on one disposable VM; no long-duration exposure/soak measurement of tracefs group access |
 
-`NOT_RUN`, `BLOCKED`, `SKIP`, `PARTIAL` and `FAIL` are never counted as `PASS`.
-Historical Release Candidate 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 and
-Beta 2 records below are retained as historical evidence for their own
+`NOT_RUN`, `BLOCKED`, `SKIP`, `PARTIAL`, `ABORTED` and `FAIL` are never counted
+as `PASS`. Historical Release Candidate 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2,
+1 and Beta 2 records below are retained as historical evidence for their own
 artifacts/objects only and do not transfer to rc.14.
 
 ### 1.2.1 Superseded Release Candidate 14 object/artifact five-kernel guest matrix (executed 2026-12-29; FAIL overall; preserved record)
@@ -156,13 +155,15 @@ rebooting (`CONFIG_BPF_LSM=y`, default LSM list omitted `bpf`) plus `gcc`,
 `libc6-dev`, `util-linux` and `iproute2`; each guest's `ENVIRONMENT.txt`
 records this setup.
 
-### 1.2.2 Rebuilt Release Candidate 14 object/artifact five-kernel guest matrix (executed 2026-12-29; PASS 5/5; current evidence)
+### 1.2.2 Historical `8d7a2ddc…` Release Candidate 14 artifact five-kernel guest matrix (executed 2026-12-29; PASS 5/5; superseded; does not transfer)
 
-Executed on the current rebuilt rc.14 artifact `8d7a2ddc…` / object
-`78e64fe5…` (artifact SHA-256
+This historical matrix was executed on the superseded rc.14 artifact
+`8d7a2ddc…` / object `78e64fe5…` (artifact SHA-256
 `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d`, object
 SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`)
-in five fresh disposable VMs, one guest at a time. All four portable privileged
+in five fresh disposable VMs, one guest at a time. The object/source tree is
+unchanged, but the artifact bytes are superseded by `71248152…`; this record
+is historical and does not transfer to the current artifact (§1.2.3). All four portable privileged
 testbins were rebuilt from this tree with Zig 0.14.1 targeting glibc 2.34 and
 staged in `target/rc14-fix-portable-testbin/` (§1.3.1). Each row ran
 `guest_row.sh`, `phase6_privileged_validation.sh` (14 checks),
@@ -200,50 +201,100 @@ source=agent:config`, had `lsm=bpf` active by default, and installed `gcc`,
 standalone exhaustive egress matrix, standalone kill-responder edge matrix,
 bare-host row and clean-host row remain `NOT_RUN` on this artifact/object.
 
-### 1.3 Qualification harness and soak state for Release Candidate 14 (rebuilt object; full five-kernel guest matrix PASS; remaining rows `NOT_RUN`)
+### 1.2.3 Current `71248152…` Release Candidate 14 artifact five-kernel guest matrix (executed 2026-12-31; PASS 5/5)
 
-The rc.14 qualification harnesses were repinned to the unpublished rebuilt
-rc.14 artifact `8d7a2ddc…` and rebuilt object `78e64fe5…`. All four privileged
-test binaries required for the guest matrix (`freeze_thaw_privileged`,
-`preopened_fd_guard`, `rc2_network_and_lsm_matrix` and `xdp_cgroup_privileged`)
-were built from the current tree with `cargo test --release --no-run` (Zig
-glibc 2.34 linkage; embedding the rebuilt rc.14 object) and staged in
-`target/rc14-fix-portable-testbin/`; their hashes are recorded in §1.3.1 and
-`evidence/rc14-kernel-matrix-rebuilt/TESTBINS.txt`. The focused validation
-evidence in `evidence/rc14-verifier-fix-validation/` is retained and subsumed
-by the full matrix. The five disposable VMs used for the rebuilt-matrix rows
-were deleted after each row, and all five were deleted after the run. No
-standalone exhaustive egress matrix, standalone kill-responder edge matrix,
-bare-host row, clean-host row, campaign phase, E-09 diagnostic, 24 h
-real-environment measurement or soak has been executed. No rc.14 soak
-preregistration document exists and no rc.14 soak has started (`NOT_RUN`).
+Executed on the current rc.14 artifact `71248152…` / object `78e64fe5…`
+(artifact SHA-256
+`71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2`, object
+SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`)
+in five fresh disposable VMs, one guest at a time, all deleted after the run;
+no protected VM was touched. Each row ran `guest_row.sh`, `phase6_privileged_validation.sh`
+(14 checks), `inode_guard_live.sh` (16), `kill_responder_live.sh` (9) and
+`lsm_hook_matrix.py` (195 PASS + 1 explicit `NOT_RUN` containment-armed line)
+using the current testbins in §1.3.1. Evidence:
+`evidence/rc14-kernel-matrix-71248152/` (`ARTIFACT.txt`, `TESTBINS.txt`,
+`HARNESSES.sha256`, `NOT_RUN.txt`, `TOTALS.txt`, and per-guest
+`ENVIRONMENT.txt`, `GUEST-CONFIG.txt`, `ROW.txt`, `RESULT.txt`, `rc.txt` and
+harness logs). An earlier attempt on a pin mismatch is preserved at
+`evidence/rc14-kernel-matrix-71248152-attempt1-pin-mismatch/` and is not
+counted.
+
+| Guest | Kernel | Active LSM | Verdict | Breakdown | Evidence |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Debian 12 | `6.1.0-60-amd64` | `lockdown,capability,landlock,yama,apparmor,tomoyo,bpf` | `PASS` 252 / 0 FAIL / 0 BLOCKED | row 18, egress 14, inode_guard 16, kill_responder 9, lsm_hook 195 PASS + 1 `NOT_RUN`; all harness rc=0 | `evidence/rc14-kernel-matrix-71248152/w-rc14q-deb12/` |
+| Debian 13 | `6.12.122+deb13-amd64` | `lockdown,capability,landlock,yama,apparmor,tomoyo,bpf,ipe,ima,evm` | `PASS` 252 / 0 FAIL / 0 BLOCKED | row 18, egress 14, inode_guard 16, kill_responder 9, lsm_hook 195 PASS + 1 `NOT_RUN`; all harness rc=0 | `evidence/rc14-kernel-matrix-71248152/w-rc14q-deb13/` |
+| Rocky Linux 9.9 | `5.14.0-741.38.1.el9_9.x86_64` | `lockdown,capability,landlock,yama,selinux,bpf` | `PASS` 252 / 0 FAIL / 0 BLOCKED | row 18, egress 14, inode_guard 16, kill_responder 9, lsm_hook 195 PASS + 1 `NOT_RUN`; all harness rc=0 | `evidence/rc14-kernel-matrix-71248152/w-rc14q-rocky9/` |
+| Ubuntu 22.04 | `5.15.0-217-generic` | `lockdown,capability,landlock,yama,apparmor,bpf` | `PASS` 252 / 0 FAIL / 0 BLOCKED | row 18, egress 14, inode_guard 16, kill_responder 9, lsm_hook 195 PASS + 1 `NOT_RUN`; all harness rc=0 | `evidence/rc14-kernel-matrix-71248152/w-rc14q-ubu22/` |
+| Ubuntu 24.04 | `6.8.0-163-generic` | `lockdown,capability,landlock,yama,apparmor,bpf` | `PASS` 252 / 0 FAIL / 0 BLOCKED | row 18, egress 14, inode_guard 16, kill_responder 9, lsm_hook 195 PASS + 1 `NOT_RUN`; all harness rc=0 | `evidence/rc14-kernel-matrix-71248152/w-rc14q-ubu24/` |
+
+`evidence/rc14-kernel-matrix-71248152/TOTALS.txt` records
+`pass=1260 fail=0 blocked=0`. The explicit `NOT_RUN` line in every guest is
+`lsm.socket_create.containment_armed_denied` (`CFG_CONTAINMENT_ARM is set only
+through the signed containment control path; not engaged by this local
+harness`), recorded in `NOT_RUN.txt` (1 per guest, 5 total) and never counted
+as PASS.
+
+### 1.2.4 Current `71248152…` campaign, standalone, bare-host, clean-host and soak evidence (2026-12-31)
+
+All rows below were executed on the current artifact/object, in fresh
+disposable VMs deleted after evidence export; no protected VM was touched.
+
+| Evidence row | Result | Location / notes |
+| :--- | :--- | :--- |
+| Phase 1 runtime E2E | `PASS` 3/3, rc=0 | `evidence/rc14-qualification-campaign/phase1-e2e/`; `live_cloud_e2e`, `live_cloud_freeze_thaw`, `phase2_posture_e2e` against local WardenCloud binary (`43535c9f…`, unchanged) |
+| Phase 2 containment | **`FAIL` 164 PASS / 2 FAIL / 0 BLOCKED**, exit 1, 1 retained note, cleanup PASS | `evidence/rc14-qualification-campaign/phase2-containment/`; genuine product failures `contain.egress.tcp4_lifeline` and `contain.egress.tcp6_lifeline` (extra `lifeline_cidrs` egress `EPERM` while contained); attempts 1 (BLOCKED missing bpftool), 2 (96/3/0), 3 (157/7/0) and final preserved under `phase2-containment-attempts/`; amendment `AMENDMENT_PHASE2_CONTAINMENT.md` |
+| Phase 2 posture / CIS | `PASS` 5/5, cleanup PASS | `evidence/rc14-qualification-campaign/phase2-posture-cis/` |
+| Phase 3 remote actions | `PASS` 51/51, cleanup PASS, rc=0 | `evidence/rc14-qualification-campaign/phase3-remote-actions/`; raw attempts preserved under `phase3-remote-actions-attempts/`; amendment `AMENDMENT_PHASE3_REMOTE_ACTIONS.md` |
+| Wave-5 hardening / tracefs | `PASS` 28/28, cleanup PASS, rc=0 | `evidence/rc14-qualification-campaign/wave5-hardening/`; attempt 1 (25 PASS / 2 FAIL) preserved; amendment `AMENDMENT_WAVE5_HARDENING.md` |
+| Phase 4 bounded local FP/FN | Smoke `PASS` 47/47; full `PASS` 141/141 (3 repeats), 0 blocked, 0 mismatches, cleanup/pins PASS, rc=0 | `evidence/rc14-qualification-campaign/phase4-fpfn-full/`; detection 90 TP / 0 FN, adjudicated benign 33 TN / 0 FP, enforcement 48 TP / 0 FN, shadow allowed 24/24, A13 12/12 (18 journal events, 0 sink events); smoke attempt 1 preserved; amendment `AMENDMENT_PHASE4_FPFN.md`; official adjudication and external SENTINEL `NOT_RUN` |
+| Standalone exhaustive egress | `PASS` 96 / 0 FAIL / 0 BLOCKED | `evidence/rc14-standalone-egress-deb13/` on Debian 13 `6.12.122+deb13-amd64` |
+| Standalone kill-responder edge matrix | `PASS` 49 / 0 FAIL / 0 BLOCKED | `evidence/rc14-standalone-kill-responder-deb13/` on Debian 13 `6.12.122+deb13-amd64` |
+| Bare-host row | `PASS` 57 / 0 FAIL / 0 BLOCKED / 0 SKIPPED, host config unchanged | `evidence/rc14-bare-host-rebuilt/`; disposable Debian 13 VM `w-rc14-bare-deb13`, kernel `6.12.122+deb13-amd64`; no thirty-hook LSM matrix in this row |
+| Clean-host installer/operator row | `PASS` 84 / 0 FAIL / 0 BLOCKED / 0 SKIPPED (preboot 61 + postboot 23) across reboot | `evidence/rc14-clean-host-rebuilt/`; boot IDs `4e657301-c4fe-4e59-bc72-4505b9f1cc03` → `02ec36bb-7ec9-4021-aab1-a731c8bb664c` |
+| Synthetic 24 h soak | `PASS` all 15/15 criteria | `evidence/rc14-soak-24h-rebuilt/` and `docs/release/RC14_SOAK_RESULT.md`; plan hash `8acfbbab…` unchanged; 1,441 samples, actual 86,442 s, 319,193/319,193 delivered, 0 LOST, memory +6.0% final (max +18.03%) |
+| Historical `8d7a2ddc…` soak | `ABORTED` before completion (not PASS/FAIL qualification) | `evidence/rc14-soak-24h-aborted/STOP_NOTE.md`; stopped at 42,300 s with RSS +50.0% vs ≤25% bound; applies only to superseded artifact |
+
+### 1.3 Qualification harness and soak state for current Release Candidate 14 artifact/object (2026-12-31)
+
+Current matrix, standalone, bare-host, clean-host, campaign and soak evidence
+was produced on the current `71248152…` artifact / `78e64fe5…` object. The
+tracked scripts do not all pin the current artifact in their committed
+defaults: `run_guest_matrix.sh`, `egress_matrix_live.py`,
+`kill_responder_matrix_live.py` and `containment_live.py` still carry the
+historical `8d7a2ddc…` default; `lsm_hook_matrix.py` has a working-tree
+(uncommitted) update to `71248152…`; `scripts/soak/run-soak.sh` pins
+`71248152…`. Current evidence records the exact harness/script hashes used
+(`evidence/rc14-kernel-matrix-71248152/HARNESSES.sha256`; campaign
+`DRIVER.sha256` files; standalone `run.log` identity checks). This is a
+truthful reproducibility boundary, not a claim that all tracked defaults were
+committed at `71248152…`.
 
 | Harness / document | Release Candidate 14 pin / execution state |
 | :--- | :--- |
-| `scripts/qualification/run_guest_matrix.sh` | Requires artifact SHA-256 `8d7a2ddc…`, object SHA-256 `78e64fe5…` and version `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)`; repinned for the rebuilt object; full five-kernel guest matrix PASS 5/5 on the rebuilt artifact/object (252 PASS / 0 FAIL / 0 BLOCKED per guest; 1,260 PASS / 0 FAIL / 0 BLOCKED total; `evidence/rc14-kernel-matrix-rebuilt/`; §1.2.2); the earlier run used the superseded artifact/object and is preserved in §1.2.1 |
-| `scripts/qualification/guest_row.sh` | Top-level comments updated to rc.14; expects SHA/object/version passed by the orchestrator; executed in all five rebuilt-matrix guest rows (18 PASS each; §1.2.2) |
-| `scripts/qualification/lsm_hook_matrix.py` | Default `EXPECTED_SHA` repinned to `8d7a2ddc…`; executed in all five rebuilt-matrix guest rows (195 PASS + 1 explicit `NOT_RUN` per guest; §1.2.2); standalone/bare-host armed matrix `NOT_RUN` on the rebuilt object |
-| `scripts/qualification/egress_matrix_live.py` | Default `EXPECTED_SHA` repinned to `8d7a2ddc…`; standalone exhaustive egress matrix `NOT_RUN` on the rebuilt object (guest-row armed egress `phase6_privileged_validation.sh` passed 14/14 per guest; §1.2.2) |
-| `scripts/qualification/kill_responder_matrix_live.py` | Default `EXPECTED_SHA` repinned to `8d7a2ddc…`; standalone kill-responder edge matrix `NOT_RUN` on the rebuilt object (guest-row baseline `kill_responder_live.sh` passed 9/9 per guest; §1.2.2) |
-| `scripts/qualification/containment_live.py` | Default `EXPECTED_WARDEN_SHA` repinned to `8d7a2ddc…`; enrollment `agent_version` is `0.1.0-rc.14`; containment live row `NOT_RUN` |
-| `scripts/qualification/inode_guard_live.sh` | Top-level identity comment updated to rc.14; historical rc.10 bounded-wait amendment comments retained; executed in all five rebuilt-matrix guest rows (16/16 PASS each; §1.2.2) |
-| `scripts/qualification/kill_responder_live.sh` | Top-level identity comment updated to rc.14; executed in all five rebuilt-matrix guest rows (9/9 PASS each; §1.2.2) |
-| `scripts/phase6_privileged_validation.sh` | Historical rc.10 bounded-wait amendment comments retained; executed in all five rebuilt-matrix guest rows (14/14 PASS each; §1.2.2) |
-| `scripts/qualification/run_bare_host_rc13.sh` | Historical rc.13 bare-host wrapper retained unchanged and pinned to `3e90970e…` / object `45d1cd2f…` / rc.13 version string and the historical rc.13 test-binary hashes; not used for rc.14. No rc.14 bare-host wrapper exists in this tree; bare-host row `NOT_RUN` |
-| `scripts/qualification/run_bare_host_rc12.sh` | Historical rc.12 bare-host wrapper retained unchanged and pinned to `c71522d2…` / object `45d1cd2f…` / rc.12 test-binary hashes; not used for rc.14; bare-host row `NOT_RUN` |
-| `scripts/soak/run-soak.sh` | Repinned to the rebuilt rc.14 artifact `8d7a2ddc…`; comments state no rc.14 soak preregistration exists, historical `RC13_SOAK_PLAN.md` is the rc.13 record only, and rc.14 soak remains `NOT_RUN` |
-| `docs/release/RC13_SOAK_PLAN.md` | Historical rc.13 pre-registration retained unchanged for `3e90970e…` / object `45d1cd2f…`; not used for rc.14; no rc.13 or rc.14 soak was started |
-| `docs/release/RC12_SOAK_PLAN.md` | Historical rc.12 pre-registration retained unchanged for `c71522d2…`; not used for rc.14; no rc.12 soak was started |
-| `docs/release/qualification-prep/` | Preparation package updated to the rebuilt rc.14 identity; all four blocked qualification items remain `NOT_RUN`; historical rc.13/rc.12/rc.11/rc.10 statements retained as historical only |
-| Privileged test binaries | All four binaries staged in `target/rc14-fix-portable-testbin/` (§1.3.1) and used for the rebuilt-matrix guest rows; the earlier four-binary set for the superseded object is preserved in `evidence/rc14-kernel-matrix/TESTBINS.txt` |
+| `scripts/qualification/run_guest_matrix.sh` | Tracked default still requires historical `8d7a2ddc…` / object `78e64fe5…`; not used as-is for the current matrix |
+| `scripts/qualification/run_guest_matrix_rc14_rebuilt.sh` | Untracked wrapper pinned to `71248152…` / object `78e64fe5…`; SHA-256 `d6e8161cbb8f96eff816f99ce8d4bbf88eecdc7d5debf0b04d4d27fbdf9a746d`; executed the five-guest matrix PASS 5/5 (`evidence/rc14-kernel-matrix-71248152/HARNESSES.sha256`) |
+| `scripts/qualification/guest_row.sh` | Expects SHA/object/version passed by orchestrator; SHA-256 `4ad243a2…`; executed in all five current guest rows (18 PASS each) and bare-host row |
+| `scripts/qualification/lsm_hook_matrix.py` | Working-tree (unstaged) update sets `EXPECTED_SHA` to `71248152…`; SHA-256 `611721ee9aececb835950b9434000b3fc9e927bd57bc6bd667da3b4096b324f2`; executed in all five current guest rows (195 PASS + 1 explicit `NOT_RUN` per guest; `evidence/rc14-kernel-matrix-71248152/HARNESSES.sha256`); standalone/bare-host thirty-hook matrix `NOT_RUN` |
+| `scripts/qualification/egress_matrix_live.py` | Tracked `EXPECTED_SHA` default remains historical `8d7a2ddc…`; standalone egress evidence run recorded expected/got `71248152…` (`evidence/rc14-standalone-egress-deb13/run.log`, `summary.txt`: 96 PASS / 0 FAIL / 0 BLOCKED); guest-row armed egress 14/14 per guest |
+| `scripts/qualification/kill_responder_matrix_live.py` | Tracked `EXPECTED_SHA` default remains historical `8d7a2ddc…`; standalone kill-responder evidence run recorded expected/got `71248152…` (`evidence/rc14-standalone-kill-responder-deb13/run.log`, `summary.txt`: 49 PASS / 0 FAIL / 0 BLOCKED); guest-row baseline 9/9 per guest |
+| `scripts/qualification/containment_live.py` | Tracked `EXPECTED_WARDEN_SHA` default remains historical `8d7a2ddc…`; campaign used evidence driver copy `evidence/rc14-qualification-campaign/drivers/containment_live.py` pinned to `71248152…` (SHA-256 `ddfeb985e98b3f762abc134a5bf018d650d4f7d205b1947bd41a0588231f5dfb`, matching `phase2-containment/DRIVER.sha256`); final containment run **`FAIL` 164/2/0** |
+| `scripts/qualification/phase2_posture_live.py`, `phase3_remote_actions.py`, `wave5_hardening_live.py`, `phase4_fpfn.py` | Evidence driver copies in `evidence/rc14-qualification-campaign/drivers/` pinned to `71248152…` (SHA-256 `12da4a4c…`, `fc40a8d2…`, `842f39ed…`, `2e7a78ab…` respectively, matching each `DRIVER.sha256`/amendment); executed PASS as recorded in §1.2.4 |
+| `scripts/qualification/inode_guard_live.sh`, `kill_responder_live.sh`, `scripts/phase6_privileged_validation.sh` | Historical bounded-wait/identity comments retained; executed in all five current guest rows (16/16, 9/9, 14/14 PASS each; `HARNESSES.sha256`) and bare-host row |
+| `scripts/qualification/run_bare_host_rc14.sh` | Untracked wrapper pinned to `71248152…` / object `78e64fe5…`; executed bare-host 57/0/0/0 (`evidence/rc14-bare-host-rebuilt/`) |
+| `scripts/qualification/run_bare_host_rc13.sh` / `run_bare_host_rc12.sh` | Historical rc.13/rc.12 wrappers retained unchanged; not used for rc.14 |
+| `scripts/soak/run-soak.sh` | `EXPECTED_SHA` pinned to `71248152…`; executed synthetic 24 h soak PASS 15/15 (evidence `evidence/rc14-soak-24h-rebuilt/`) |
+| `docs/release/RC14_SOAK_PLAN_REBUILT.md` | Pre-registered plan for `71248152…`, SHA-256 `8acfbbab21c951aa86fd85895a20ed3fb4c4e204f648f0ca996d07f0a8f50242`, unchanged; see outcome `docs/release/RC14_SOAK_RESULT.md` |
+| `docs/release/RC14_SOAK_PLAN.md` | Historical plan for superseded `8d7a2ddc…`; its attempted soak `ABORTED` and is preserved under `evidence/rc14-soak-24h-aborted/`; not used for current soak |
+| `docs/release/qualification-prep/` | Preparation package updated to current rc.14 identity; the four blocked items (production delivery, E-09, official Phase 4 adjudication, real-environment measurement) remain `NOT_RUN`/unresolved; historical statements retained as historical only |
+| Privileged test binaries | Current testbins (§1.3.1) staged for the five guest rows and bare-host row; historical `8d7a2ddc…` testbins remain in `evidence/rc14-kernel-matrix-rebuilt/TESTBINS.txt` only |
 
-#### 1.3.1 Release Candidate 14 rebuilt-object privileged test binaries staged for the full guest matrix
+#### 1.3.1 Current Release Candidate 14 privileged test binaries used for the guest and bare-host rows
 
 | Binary | Size (bytes) | SHA-256 |
 | :--- | ---: | :--- |
 | `freeze_thaw_privileged` | 908,280 | `6b2f2bd61046f32311a05b6f380c476c1ea11d9f32d7c6bf1bd938c44b79ccde` |
-| `preopened_fd_guard` | 3,902,488 | `e062457080e39fb9f12b106379c881434a4923c0bd2f46b6ade28b6bceabaf3b` |
-| `rc2_network_and_lsm_matrix` | 2,407,232 | `0a20c9a5620cfee092ca89ae99b8d6b2cb536d300108faf483c734912c9c18ac` |
+| `preopened_fd_guard` | 3,902,456 | `10acce2269680c6b5033276d088b2db4abde7503c991ce31a3e3a7bf9514af29` |
+| `rc2_network_and_lsm_matrix` | 2,407,040 | `a9d6811da71038f11c2592088ae6f5e9944b05d9896ce5b59d57cbc10585e95c` |
 | `xdp_cgroup_privileged` | 3,514,504 | `96bc7c96c9722ca8049eae74665a258e7d30c6fa08662257c4f5a252ed4e8be3` |
 
 ## 1.4 Historical Release Candidate 13 record (2026-12-28; superseded; every row NOT_RUN)

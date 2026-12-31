@@ -17,16 +17,22 @@ names so `sha256sum -c SHA256SUMS` works after downloading.
 
 They are **candidate** packages. Nothing here tags, publishes, or announces a
 release, and none of it changes the production status: `v0.1.0-rc.14` is an
-unpublished source candidate that has **not been requalified**; focused
-disposable-VM validation on the rebuilt object/artifact passed
-`xdp_cgroup_privileged` and `preopened_fd_guard` on Debian 13 and Rocky Linux
-9.9, and the full five-kernel guest matrix PASSed 5/5 on the rebuilt
-artifact/object (Debian 12, Debian 13, Rocky Linux 9.9, Ubuntu 22.04, Ubuntu
-24.04; 252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0 FAIL / 0 BLOCKED
-total; `evidence/rc14-kernel-matrix-rebuilt/`), while standalone exhaustive
-egress and kill-responder edge matrices, bare-host and clean-host rows and the
-soak are `NOT_RUN` on the rebuilt Release Candidate 14 object and no rc.14
-soak preregistration exists.
+unpublished source candidate that has **not been requalified**. On the current
+11,553,976-byte artifact / `78e64fe5…` object the 2026-12-31 campaign recorded
+five-kernel guest matrix `PASS` 5/5 (Debian 12, Debian 13, Rocky Linux 9.9,
+Ubuntu 22.04, Ubuntu 24.04; 252 PASS / 0 FAIL / 0 BLOCKED each; 1,260 PASS / 0
+FAIL / 0 BLOCKED total; `evidence/rc14-kernel-matrix-71248152/`), standalone
+exhaustive egress `PASS` 96/0/0, standalone kill-responder edge matrix `PASS`
+49/0/0, bare-host `PASS` 57/0/0/0, clean-host `PASS` 84/0/0/0 across reboot
+and pre-registered synthetic 24 h soak `PASS` 15/15 criteria
+(`evidence/rc14-soak-24h-rebuilt/`). **Phase 2 containment is a genuine
+product `FAIL`** (164 PASS / 2 FAIL / 0 BLOCKED; `contain.egress.tcp4_lifeline`
+and `contain.egress.tcp6_lifeline` failed on operator extra `lifeline_cidrs`
+egress blocked while armed; `evidence/rc14-qualification-campaign/`). Live
+production WardenCloud/SENTINEL delivery, E-09 forced insert refusal, official
+Phase 4 adjudication, 24 h real-environment measurement and the explicit
+per-guest containment-armed check remain `NOT_RUN` on the current Release
+Candidate 14 object; production remains `NOT QUALIFIED`.
 The candidate rebuilds the eBPF object with verifier-compatible guard programs
 for Linux 5.14/5.15 and 6.8, fixes the `privileged.xdp_cgroup` verifier budget
 with a per-CPU `egress_pkt_scratch` map, adds the out-of-process plugin system
@@ -78,8 +84,8 @@ files are not modified.
 
 ```
 version 0.1.0-rc.14
-sha256  8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d
-bytes   11553136
+sha256  71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2
+bytes   11553976
 object  78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90
 fnv-1a  7cc7028511f5bce3
 ```

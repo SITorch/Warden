@@ -3,7 +3,9 @@
 status=`NOT_RUN — pre-registration draft; no authorized real host, baseline or window; no measurement started`
 
 > **Authorization gate.** This measurement is independent of the synthetic
-> 24 h soak and of the WardenCloud/SENTINEL delivery test. It may start only on
+> 24 h soak (which completed `PASS` 15/15 on the current artifact on a
+> disposable VM, synthetic only) and of the WardenCloud/SENTINEL delivery test.
+> It may start only on
 > an explicitly authorized real host after every mandatory pre-start field in §3
 > is filled and signed. Do not touch historical soak VM `w-rc10-closeout-deb13`.
 > If access becomes available, start this measurement in parallel on its own
@@ -20,22 +22,25 @@ Measure, on one authorized real host under its normal workload for a continuous
 2. **availability and telemetry completeness** of the Warden agent/sensor
    (process up-time, sensor attachment, one-minute health samples, drop counters).
 
-This is **not** the synthetic soak (no synthetic workload/sink/outage script),
+This is **not** the synthetic soak (which completed `PASS` 15/15 on the current
+artifact on a disposable VM; synthetic only, see
+[`RC14_SOAK_RESULT.md`](../RC14_SOAK_RESULT.md)),
 **not** a live attack-detection/recall test, **not** a production
 WardenCloud/SENTINEL delivery run, and **not** an official Phase 4
 TP/FN/TN/FP adjudication. Real-environment results do not transfer to another
 artifact/object or host class. No real-environment false-positive or
-availability claim exists today.
+availability claim exists today, and the completed synthetic soak does not
+provide one.
 
 ## 2. Candidate identity (must be verified before start and after stop)
 
 | Item | Required value |
 |---|---|
 | Candidate | `0.1.0-rc.14` (unpublished, unqualified source candidate) |
-| Binary | 11,553,136 bytes, SHA-256 `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
+| Binary | 11,553,976 bytes, SHA-256 `71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
 | eBPF object | 2,190,632 bytes, SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a `7cc7028511f5bce3` |
 | Source digest | `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867` |
-| SBOM | SHA-256 `8171e7477fb5e1f9b3ea0a8e1b96a351d751597017973a5de77c3cc72c4ba0b7` |
+| SBOM | SHA-256 `ead2d1b8ba301198fdcbde031dd796f987b37f1e9c98430437b9d9f89a65d01b` |
 | Version output | `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a 7cc7028511f5bce3)` |
 
 Do not rebuild, run `make bpf`, or run `scripts/sync_provenance.py`; preserve
