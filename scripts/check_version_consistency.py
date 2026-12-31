@@ -119,21 +119,9 @@ def main() -> int:
     if sbom_path not in notices:
         errors.append(f"THIRD_PARTY_NOTICES.md must reference {sbom_path}")
 
-    # Public entry points must describe the same active release as Cargo.
-    readme = read_text("README.md", errors)
-    if f"v{version}" not in readme:
-        errors.append(f"README.md missing current version v{version}")
-    if re.search(r"EXPERIMENTAL ALPHA|Release stage:\*\* Experimental Alpha|\[Alpha release notes\]", readme, re.IGNORECASE):
-        errors.append("README.md contains stale Alpha-era release wording")
-    if (
-        "90 program entries" not in readme
-        or "75 logical programs" not in readme
-        or "9 fentry" not in readme
-    ):
-        errors.append(
-            "README.md must identify the 90-entry / 75-logical-program embedded eBPF "
-            "inventory, including the 9 fentry fast-path trampolines"
-        )
+    # README is a stable project overview, not a release manifest. Keep
+    # version, SBOM, and kernel-object inventory checks in their authoritative
+    # release and technical artifacts instead of coupling them to README copy.
 
     technical = read_text("README_TECHNICAL_REFERENCE.md", errors)
     if re.search(r"PUBLIC ALPHA|EXPERIMENTAL_ALPHA|Thirty-six programs|36 programs|Alpha release notes", technical, re.IGNORECASE):
@@ -199,8 +187,8 @@ def main() -> int:
         errors.append("SECURITY.md must point to the current authoritative limitations")
     if "docs/release/WARDEN_KNOWN_LIMITATIONS.md" in security:
         errors.append("SECURITY.md still points to the historical PRQ-01 limitations snapshot")
-    if not re.search(r"WARDEN Cloud is a separate proprietary product", readme, re.IGNORECASE):
-        errors.append("README.md must distinguish the public Agent from proprietary WARDEN Cloud")
+    if not re.search(r"WARDEN Cloud is a separate proprietary product", technical, re.IGNORECASE):
+        errors.append("README_TECHNICAL_REFERENCE.md must distinguish the GPL Agent from proprietary WARDEN Cloud")
 
     if errors:
         for error in errors:
