@@ -42,11 +42,11 @@ WARDEN is designed for **host-level security monitoring and Linux runtime visibi
 
 ## Why WARDEN?
 
-A Linux host produces security signals across many layers. Process execution, credential changes, file activity, network behavior, and kernel operations can look unrelated when each event is viewed on its own.
+Linux security signals are easy to miss when process, privilege, file, network, and kernel activity are examined in isolation. WARDEN is built to give operators a more connected view of those events at the host boundary.
 
-WARDEN brings selected signals together in one host-level view. Its purpose is to help operators understand what is happening on a Linux system, investigate suspicious behavior with more context, and integrate host telemetry into wider security workflows.
+Its defining approach is **kernel-informed visibility with an observe-first operating model**: CO-RE eBPF sensors collect selected activity, while the Rust agent adds context and correlates related events into findings that can be investigated or sent into existing security workflows.
 
-WARDEN is intended to complement—not replace—a complete endpoint detection and response (EDR), network security, cloud security, or security operations program. It does not claim complete attack prevention or full-host protection.
+WARDEN focuses on Linux host runtime security. It is designed to fit alongside broader endpoint, network, and cloud controls—not to present itself as a replacement for them.
 
 ## Linux host security capabilities
 
@@ -64,7 +64,7 @@ WARDEN combines kernel-level event collection with analysis in its Rust userspac
 | **Event analysis** | Userspace processing, event correlation, structured findings, and operational diagnostics. |
 | **Extensibility** | An out-of-process plugin foundation for optional integrations and external workflows. |
 
-These are monitoring and analysis capabilities, not a promise that every attack technique is detected. Some sensors are best-effort or kernel-dependent. Optional controls—including selected BPF-LSM file protections and cgroup-scoped egress controls—have specific prerequisites and are not enabled as universal, full-host defenses. Consult the technical reference and known limitations before relying on any individual capability.
+Sensor coverage depends on kernel support, configuration, privileges, and successful attachment. Optional enforcement features have their own prerequisites and scopes; consult the [technical reference](README_TECHNICAL_REFERENCE.md) and [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) before relying on a specific control.
 
 ## How the architecture works
 
@@ -75,9 +75,7 @@ WARDEN separates telemetry collection, analysis, policy, and optional response:
 3. **Policy and response:** Configured policy and response components are kept distinct from passive observation. Enforcement requires explicit configuration and is limited to the controls and conditions documented for that feature.
 4. **External integrations:** An out-of-process plugin architecture provides an extension point for integrations without placing plugin code inside the trusted core agent.
 
-This design aims to make telemetry easier to interpret, keep optional components separated, and make the security state of individual sensors visible. A sensor that cannot attach or is unsupported should be treated as unavailable or degraded—not assumed to be protecting the host.
-
-Optional egress blocking is **disabled by default**. It remains in **shadow mode** until explicitly armed with `arm = true`, and is scoped to a named, isolated cgroup; it is not a host-wide firewall. Other optional controls have their own prerequisites and activation boundaries. The [technical reference](README_TECHNICAL_REFERENCE.md) documents their exact behavior.
+The agent reports sensor availability so unsupported or unattached components are not mistaken for active coverage. Optional egress blocking is **disabled by default** and remains in **shadow mode** until explicitly armed; it is scoped to a named, isolated cgroup, not the whole host. Exact prerequisites and behavior are documented in the [technical reference](README_TECHNICAL_REFERENCE.md).
 
 ## Security model
 
@@ -88,7 +86,7 @@ Optional egress blocking is **disabled by default**. It remains in **shadow mode
 - **Visible limitations:** evaluate actual sensor attachment and coverage on the target kernel.
 - **Extension isolation:** plugins run out of process; their permissions and operating-system isolation must be assessed separately.
 
-WARDEN is one layer in a broader Linux security strategy. It cannot guarantee detection or prevention of every attack.
+WARDEN is intended to complement a broader Linux security strategy.
 
 ## Getting started
 
@@ -114,7 +112,7 @@ make test
 ./target/release/warden --doctor
 ```
 
-These commands build and check the project. They do not install a system service, guarantee that every eBPF sensor can attach, or enable enforcement. The `--doctor` command reports host capability information; verify sensor status and coverage separately.
+These commands build and check the project. The `--doctor` command reports host capability information; review its output before evaluating runtime coverage.
 
 For build details, configuration, sensor behavior, and operational guidance, start with the [technical reference](README_TECHNICAL_REFERENCE.md).
 
@@ -124,7 +122,7 @@ For build details, configuration, sensor behavior, and operational guidance, sta
 - **Kernel baseline:** Linux 5.14 or newer; individual sensors and controls have their own kernel and configuration requirements.
 - **Published package architecture:** x86_64.
 
-A kernel version by itself does not guarantee complete feature availability. Review the [kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) and [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for the documented boundaries.
+See the [kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) and [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) for tested environments and feature-specific boundaries.
 
 ## Documentation and project resources
 
@@ -160,7 +158,7 @@ The agent supports local operation for its supported checks. Optional external i
 
 ### Is WARDEN ready for production?
 
-No. WARDEN is pre-release software and is **not production-qualified**. Evaluate it in a controlled, disposable environment and verify the actual sensor coverage before considering broader use.
+No. WARDEN is currently pre-release and has not completed production qualification. See [Project status](#project-status) for the evaluation boundary.
 
 ### What license does WARDEN use?
 
@@ -168,7 +166,7 @@ WARDEN is distributed under the [GPL-2.0-only](LICENSE) license. Third-party not
 
 ## Project status
 
-WARDEN is pre-release software and is **not production-qualified**. Features, kernel coverage, and operational behavior may change. Use a controlled evaluation environment, keep observe-first defaults during initial testing, and test any response or enforcement capability only on an isolated system with a reliable recovery path.
+WARDEN is pre-release software and is **not production-qualified**. Evaluate it in a controlled environment, retain observe-first defaults during initial testing, and exercise response or enforcement features only on an isolated system with a reliable recovery path. The [known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) describe current feature boundaries.
 
 ---
 
