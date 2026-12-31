@@ -90,13 +90,7 @@ WARDEN is intended to complement a broader Linux security strategy.
 
 ## Getting started
 
-### Download
-
-Visit [GitHub Releases](https://github.com/SITorch/Warden/releases) for published release assets and version-specific instructions. Check the release notes and compatibility information before installing. Do not treat development candidates or source snapshots as production-ready packages.
-
-For package formats and installation options, see the [packaging guide](packaging/README.md).
-
-### Build from source
+### Build and install from source
 
 **Requirements:** Linux, Rust/Cargo 1.88 or newer, GNU Make, and Clang with a BPF target.
 
@@ -106,15 +100,15 @@ cd Warden
 
 make
 make check
-make test
-
-./target/release/warden --version
 ./target/release/warden --doctor
+
+sudo make install
+sudo systemctl daemon-reload
 ```
 
-These commands build and check the project. The `--doctor` command reports host capability information; review its output before evaluating runtime coverage.
+Build as a regular user; use `sudo` only for installation. `make install` installs the agent, configuration, and systemd units, but does not enable or start the service. Review `/etc/warden/warden.toml` and the operational guidance before enabling it.
 
-For build details, configuration, sensor behavior, and operational guidance, start with the [technical reference](README_TECHNICAL_REFERENCE.md).
+For configuration, sensor behavior, service setup, and recovery, see the [technical reference](README_TECHNICAL_REFERENCE.md) and [operator handoff](docs/release/WARDEN_FINAL_OPERATOR_HANDOFF.md).
 
 ## Compatibility
 
@@ -127,7 +121,7 @@ See the [kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_M
 ## Documentation and project resources
 
 - [Technical reference](README_TECHNICAL_REFERENCE.md) — architecture, sensor behavior, configuration, and operational details.
-- [Packaging guide](packaging/README.md) — package formats and installation options.
+- [Operator handoff](docs/release/WARDEN_FINAL_OPERATOR_HANDOFF.md) — installation, service operation, uninstall, and recovery.
 - [Evaluation runbook](docs/release/WARDEN_PUBLIC_LIVE_RUNBOOK.md) — controlled evaluation and validation guidance.
 - [Kernel compatibility matrix](docs/release/PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) — documented kernel and distribution coverage.
 - [Known limitations](docs/release/WARDEN_FINAL_KNOWN_LIMITATIONS.md) — current feature boundaries and limitations.
