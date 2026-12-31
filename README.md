@@ -42,11 +42,11 @@ WARDEN is designed for **host-level security monitoring and Linux runtime visibi
 
 ## Why WARDEN?
 
-Linux security signals are easy to miss when process, privilege, file, network, and kernel activity are examined in isolation. WARDEN is built to give operators a more connected view of those events at the host boundary.
+Linux hosts generate security-relevant activity across process execution, privilege changes, file operations, network behavior, and kernel events. Viewed separately, these signals can obscure the relationships that matter during an investigation.
 
-Its defining approach is **kernel-informed visibility with an observe-first operating model**: CO-RE eBPF sensors collect selected activity, while the Rust agent adds context and correlates related events into findings that can be investigated or sent into existing security workflows.
+WARDEN brings these signals into a **kernel-informed view of Linux runtime activity**. CO-RE eBPF sensors collect selected events close to their source; the Rust agent adds host context and correlates related activity into structured findings. The result is a stronger foundation for understanding suspicious behavior, investigating its context, and carrying host-level evidence into existing security workflows.
 
-WARDEN focuses on Linux host runtime security. It is designed to fit alongside broader endpoint, network, and cloud controls—not to present itself as a replacement for them.
+WARDEN is purpose-built for **Linux host runtime security**. Its focus is depth at the host boundary: useful kernel visibility, contextual analysis, and clearly scoped response capabilities—designed to complement broader endpoint, network, and cloud security controls.
 
 ## Linux host security capabilities
 
