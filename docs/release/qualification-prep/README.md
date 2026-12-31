@@ -5,8 +5,29 @@ status=`NOT_RUN — preparation only; no blocked execution authorized or perform
 This directory contains **docs-only, status-neutral preparation** for the four
 remaining `NOT_RUN` qualification items of the Release Candidate 14 candidate.
 It does not execute any test, change any status, promote any harness result, or
-modify the frozen candidate artifact, eBPF object, SBOM, or any VM. No rc.14
-qualification campaign or soak has been executed. The historical rc.13 candidate (`3e90970e…` / object `45d1cd2f…`) had every privileged row `NOT_RUN` and no rc.13 soak was started; its artifact and statements apply only to rc.13 and do not transfer. The historical rc.10 24 h
+modify the frozen candidate artifact, eBPF object, SBOM, or any VM.
+
+On the current rc.14 artifact `71248152…` / object `78e64fe5…` the 2026-12-31
+qualification campaign and standalone rows have been executed and recorded:
+five-kernel guest matrix `PASS` 5/5 (1,260 PASS / 0 FAIL / 0 BLOCKED;
+`evidence/rc14-kernel-matrix-71248152/`), standalone exhaustive egress `PASS`
+96/0/0, standalone kill-responder edge matrix `PASS` 49/0/0, bare-host `PASS`
+57/0/0/0, clean-host `PASS` 84/0/0/0 across reboot, pre-registered synthetic
+24 h soak `PASS` 15/15 criteria (`evidence/rc14-soak-24h-rebuilt/`), Phase 1
+runtime `PASS` 3/3, Phase 2 posture/CIS `PASS` 5/5, Phase 3 remote actions
+`PASS` 51/51, Wave-5 hardening `PASS` 28/28, and the Phase 4 bounded local
+harness `PASS` smoke 47/47 and full 141/141 (3 repeats, 0 blocked, 0
+mismatches; `evidence/rc14-qualification-campaign/phase4-fpfn-full/`).
+**Phase 2 containment is a genuine product `FAIL`** (`164 PASS / 2 FAIL / 0
+BLOCKED`: `contain.egress.tcp4_lifeline` and `contain.egress.tcp6_lifeline`,
+operator extra `lifeline_cidrs` egress blocked while armed;
+`evidence/rc14-qualification-campaign/`). Those results do not promote any
+official row below: the four preparation items remain `NOT_RUN` on rc.14 and
+production remains `NOT QUALIFIED`.
+
+The historical rc.13 candidate (`3e90970e…` / object `45d1cd2f…`) had every
+privileged row `NOT_RUN` and no rc.13 soak was started; its artifact and
+statements apply only to rc.13 and do not transfer. The historical rc.10 24 h
 synthetic soak completed `FAIL` (solely on `soak.memory`), rc.10 is frozen, and
 its raw evidence remains under
 `evidence/rc10-qualification-campaign/rc10-soak-24h/result/`; that historical
@@ -15,24 +36,13 @@ object `45d1cd2f…`) had every privileged row `NOT_RUN` and no rc.12 soak was
 started; its candidate artifact and statements apply only to rc.12 and do not
 transfer. The historical rc.11 candidate (`aff6aafa…` / object `45d1cd2f…`) had
 every privileged row `NOT_RUN`; its candidate artifact and statements apply
-only to rc.11 and do not transfer. The four items below remain `NOT_RUN` on
-rc.14. Separately, the earlier five-kernel guest matrix was executed on the
-since-superseded rc.14 artifact `25208d21…` / object `aa3449fd…` in disposable
-VMs and failed overall (3 PASS / 2 FAIL; 1,258 PASS / 2 FAIL / 0 BLOCKED;
-Debian 13 and Rocky Linux 9.9 failed solely on `privileged.xdp_cgroup`,
-verifier `ENOSPC`/`StorageFull`), as recorded in
-[`PRQ_05`](../PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) §1.2.1; that result does
-not transfer to the rebuilt object. On the rebuilt artifact/object, focused
-disposable-VM validation passed `xdp_cgroup_privileged` and `preopened_fd_guard`
-on Debian 13 and Rocky Linux 9.9 (subsumed by the full matrix), and the full
-five-kernel guest matrix PASSed all five rows in five fresh disposable VMs (all
-deleted after the run; no protected VM touched): Debian 12, Debian 13, Rocky
-Linux 9.9, Ubuntu 22.04 and Ubuntu 24.04, each 252 PASS / 0 FAIL / 0 BLOCKED,
-total 1,260 PASS / 0 FAIL / 0 BLOCKED (`evidence/rc14-kernel-matrix-rebuilt/`;
-[`PRQ_05`](../PRQ_05_KERNEL_COMPATIBILITY_MATRIX.md) §1.2.2). The four blocked
-preparation items below, standalone exhaustive egress, standalone kill-responder
-edge matrix, bare-host, clean-host and soak rows remain `NOT_RUN`, and
-production remains `NOT QUALIFIED`.
+only to rc.11 and do not transfer. The earlier five-kernel guest matrix on the
+superseded rc.14 artifact `25208d21…` / object `aa3449fd…` failed overall (3
+PASS / 2 FAIL; Debian 13 and Rocky Linux 9.9 failed solely on
+`privileged.xdp_cgroup` verifier `ENOSPC`/`StorageFull`) and the historical
+`8d7a2ddc…`/11,553,136-byte artifact matrix PASS
+(`evidence/rc14-kernel-matrix-rebuilt/`), focused validation and aborted soak
+apply only to those superseded artifacts and do not transfer.
 
 > Nothing in this package authorizes a run. Each document has an explicit
 > authorization gate; a run may start only when every required input in that
@@ -44,11 +54,11 @@ production remains `NOT QUALIFIED`.
 | Item | Value |
 |---|---|
 | Candidate | `0.1.0-rc.14` (unpublished, untagged, unqualified source candidate) |
-| Portable candidate binary | 11,553,136 bytes, SHA-256 `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
+| Portable candidate binary | 11,553,976 bytes, SHA-256 `71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
 | eBPF object | 2,190,632 bytes, SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a `7cc7028511f5bce3` |
 | Source digest | `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867` |
-| SBOM | SHA-256 `8171e7477fb5e1f9b3ea0a8e1b96a351d751597017973a5de77c3cc72c4ba0b7` |
-| Synthetic 24 h soak | **`NOT_RUN`** on rc.14 — no rc.14 soak has been started and no rc.14 soak preregistration exists. Historical `RC13_SOAK_PLAN.md` is the rc.13 pre-registration only (no rc.13 soak was started); historical `RC12_SOAK_PLAN.md` and `RC11_SOAK_PLAN.md` are the rc.12/rc.11 pre-registrations (no rc.12/rc.11 soak was started). Historical rc.10 soak completed `FAIL` solely on `soak.memory` (+27.4% vs unchanged ≤25% bound; other 14 criteria `PASS`) and does not transfer |
+| SBOM | SHA-256 `ead2d1b8ba301198fdcbde031dd796f987b37f1e9c98430437b9d9f89a65d01b` |
+| Synthetic 24 h soak | **`PASS`** 15/15 pre-registered criteria on the current `71248152…` artifact (`evidence/rc14-soak-24h-rebuilt/`; plan `RC14_SOAK_PLAN_REBUILT.md` SHA-256 `8acfbbab21c951aa86fd85895a20ed3fb4c4e204f648f0ca996d07f0a8f50242` unchanged; see [`RC14_SOAK_RESULT.md`](../RC14_SOAK_RESULT.md)). Historical `RC13_SOAK_PLAN.md`, `RC12_SOAK_PLAN.md`, `RC11_SOAK_PLAN.md` had no soak started; historical rc.10 soak completed `FAIL` solely on `soak.memory` (+27.4% vs unchanged ≤25% bound; other 14 criteria `PASS`) and does not transfer |
 | Production decision | `NOT QUALIFIED` |
 
 These values must match `bpf/.built-from`, the staged files, and the recorded
@@ -76,9 +86,11 @@ All four runs remain `NOT_RUN` as of this preparation snapshot.
   `w-rc10-closeout-deb13` is preserved with `/var/lib/warden-soak/out` intact
   after the rc.10 24 h soak result was exported and analyzed. Do not
   reconfigure, restart, or delete it; the remaining four items do not authorize
-  a soak rerun or any change to that VM. Any rc.14 synthetic soak requires its
-  own fresh disposable VM and a new rc.14 pre-registration; no rc.14 soak
-  preregistration exists in this tree.
+  a soak rerun or any change to that VM. The rc.14 synthetic soak was executed
+  separately on its own fresh disposable VM using the pre-registered
+  `RC14_SOAK_PLAN_REBUILT.md` (`PASS` 15/15; `evidence/rc14-soak-24h-rebuilt/`);
+  the real-environment measurement remains `NOT_RUN` and requires a separate
+  authorized host and pre-registration.
 - **No invented access.** Never invent endpoints, tenant identifiers, keys,
   certificates, test data, or credentials. If an input is absent, the item
   stays `NOT_RUN`/blocked. Production WardenCloud/SENTINEL, live customer hosts
@@ -109,6 +121,8 @@ All four runs remain `NOT_RUN` as of this preparation snapshot.
 - [Production qualification decision](../WARDEN_FINAL_PRODUCTION_QUALIFICATION.md)
 - [SENTINEL integration report](../PRQ_05_SENTINEL_INTEGRATION_REPORT.md)
 - [Public live-validation runbook](../WARDEN_PUBLIC_LIVE_RUNBOOK.md)
+- [Current rc.14 qualification status](../RC14_QUALIFICATION_STATUS.md)
+- [rc.14 synthetic 24 h soak result](../RC14_SOAK_RESULT.md)
 - [Historical RC.13 24 h soak pre-registration](../RC13_SOAK_PLAN.md)
 - [Historical RC.12 24 h soak pre-registration](../RC12_SOAK_PLAN.md)
 - [Historical RC.11 24 h soak pre-registration](../RC11_SOAK_PLAN.md)

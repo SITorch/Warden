@@ -1119,3 +1119,65 @@ rc.13/rc.12/rc.11/rc.10/rc.9/rc.8 and earlier evidence applies only to its own
 artifact/object and does not transfer. No rc.14 tag, package, published
 artifact or qualification record is claimed; production remains
 **`NOT QUALIFIED`**.
+
+## RC.14 current-artifact qualification campaign addendum — 2026-12-31
+
+**Decision remains `NOT QUALIFIED`.** This append-only addendum records the
+current Release Candidate 14 artifact/object and a new dated result; it
+preserves every addendum and historical record above unchanged. The version
+remains `0.1.0-rc.14` (unpublished, untagged, unqualified). Historical records
+for earlier artifacts, including the superseded rc.14 `8d7a2ddc…` binary and
+`25208d21…`/`aa3449fd…` pair, must not be carried forward as qualification of
+the current Release Candidate 14 object.
+
+The current artifact is an unpublished, unqualified portable candidate binary
+built once from this tree with Zig 0.14.1 targeting glibc 2.34 (highest
+required symbol `GLIBC_2.34`; dynamically linked only to `libc.so.6` and
+`libm.so.6`): `target/release/warden`, 11,553,976 bytes, SHA-256
+`71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2`,
+reporting `warden 0.1.0-rc.14 — eBPF object 2190632 bytes (fnv-1a
+7cc7028511f5bce3)`. It embeds the verifier-fix BPF object, 2,190,632 bytes,
+SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`,
+FNV-1a `7cc7028511f5bce3`, source digest
+`140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867`; 84
+program sections / 90 program symbols / 75 logical programs (32 observational
+sensors, 6 `fexit` counters, thirty BPF-LSM hooks, 4 cgroup egress gates, 2
+`cgroup_skb` wire taps, 1 optional XDP shield; plus 6 cross-kernel ABI
+variants and 9 `fentry` trampolines; 42 maps including per-CPU array
+`egress_pkt_scratch`).
+
+On this exact artifact/object the 2026-12-31 campaign and standalone rows
+recorded: full five-kernel guest matrix `PASS` 5/5 (252 PASS / 0 FAIL / 0
+BLOCKED per guest; 1,260 PASS / 0 FAIL / 0 BLOCKED total;
+`evidence/rc14-kernel-matrix-71248152/`), standalone exhaustive egress `PASS`
+96/0/0, standalone kill-responder edge matrix `PASS` 49/0/0, bare-host `PASS`
+57/0/0/0, clean-host `PASS` 84/0/0/0 across reboot, synthetic 24 h soak `PASS`
+15/15 pre-registered criteria (`evidence/rc14-soak-24h-rebuilt/`; plan
+`docs/release/RC14_SOAK_PLAN_REBUILT.md` SHA-256
+`8acfbbab21c951aa86fd85895a20ed3fb4c4e204f648f0ca996d07f0a8f50242`
+unchanged), Phase 1 runtime `PASS` 3/3, Phase 2 posture/CIS `PASS` 5/5,
+Phase 3 remote actions `PASS` 51/51, Wave-5 hardening `PASS` 28/28, and the
+Phase 4 bounded local harness `PASS` smoke 47/47 and full 141/141 (3 repeats,
+0 blocked, 0 mismatches, cleanup/pins PASS; official adjudication and external
+SENTINEL `NOT_RUN`).
+
+**Phase 2 containment is a genuine product `FAIL`** (`164 PASS / 2 FAIL / 0
+BLOCKED`, exit 1, 1 retained note, cleanup PASS;
+`evidence/rc14-qualification-campaign/phase2-containment/`):
+`contain.egress.tcp4_lifeline` and `contain.egress.tcp6_lifeline` failed
+because an operator extra `lifeline_cidrs` egress destination returned `EPERM`
+instead of `OK` while containment was armed; ingress and cloud exact-tuple
+lifelines passed. Raw attempts 1–3 and `AMENDMENT_PHASE2_CONTAINMENT.md` are
+preserved; no threshold or assertion was weakened. Fixing the behavior changes
+the artifact/object/source identity and requires a new artifact/object and
+full requalification.
+
+Live production WardenCloud/SENTINEL delivery, E-09 forced `map_full` live
+insert refusal, official Phase 4 TP/FN/TN/FP adjudication, 24 h
+real-environment false-positive/availability measurement, the explicit
+per-guest `lsm.socket_create.containment_armed_denied` check (5 total) and the
+standalone/bare-host thirty-hook BPF-LSM matrix remain `NOT_RUN` on the current
+Release Candidate 14 object. Historical rc.13/rc.12/rc.11/rc.10/rc.9/rc.8 and
+superseded rc.14 evidence applies only to its own artifact/object and does not
+transfer. No rc.14 tag, package, published artifact or qualification record is
+claimed; production remains **`NOT QUALIFIED`**.

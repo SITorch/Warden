@@ -1,15 +1,17 @@
 # Preparation — official Phase 4 TP/FN/TN/FP adjudication package
 
-status=`NOT_RUN — unresolved; no rc.14 Phase 4 run exists; historical rc.10 bounded harness evidence only; no official TP/FN/TN/FP count claimed`
+status=`NOT_RUN — unresolved; rc.14 bounded local harness executed 2026-12-31 (smoke 47/47, full 141/141, 3 repeats) as bounded harness evidence only; no official TP/FN/TN/FP count claimed`
 
 > **Authorization gate.** A candidate Phase 4 run is **bounded harness
 > execution evidence**, not official adjudication. No official TP/FN/TN/FP
 > claim may be made until an independent adjudicator or authorized review
 > workflow applies pre-registered rules to the evidence and signs a disposition.
-> The run owner cannot self-adjudicate. No Release Candidate 14 Phase 4 campaign
-> has been executed, so there is no rc.14 candidate evidence to adjudicate.
-> Until then this row stays `NOT_RUN`/unresolved and production remains
-> **`NOT QUALIFIED`**.
+> The run owner cannot self-adjudicate. A bounded rc.14 local Phase 4 harness
+> was executed on 2026-12-31 (smoke 47/47, full 141/141; 3 repeats; 0 blocked,
+> 0 mismatches; `evidence/rc14-qualification-campaign/phase4-fpfn-full/`), but
+> that is harness execution evidence only, not an official adjudication package
+> or disposition. Until an independent adjudicator signs a disposition, this
+> row stays `NOT_RUN`/unresolved and production remains **`NOT QUALIFIED`**.
 
 ## 1. Purpose
 
@@ -22,19 +24,20 @@ conversion complete and does not resolve the row.
 
 ## 2. Candidate evidence inventory
 
-### 2.1 Current Release Candidate 14 identity (no Phase 4 evidence)
+### 2.1 Current Release Candidate 14 identity (bounded local harness only; no official adjudication)
 
 | Item | Value / path |
 |---|---|
 | Candidate | `0.1.0-rc.14` (unpublished, untagged, unqualified source candidate) |
-| Candidate binary | 11,553,136 bytes, SHA-256 `8d7a2ddc0f84d111df3c3dcefa32e29edc93d6a66f41eddb3c66561dfd234a1d` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
+| Candidate binary | 11,553,976 bytes, SHA-256 `71248152e05467579c01d4c3e5cc2135fff76986dd0f26e14de9cd20d2c92de2` (portable build with Zig 0.14.1 targeting glibc 2.34; highest required symbol `GLIBC_2.34`) |
 | eBPF object | 2,190,632 bytes, SHA-256 `78e64fe579828bec8d1f9cd5fbe283073fd2b867591a6361247da8975a8a4f90`, FNV-1a `7cc7028511f5bce3` |
 | Source digest | `140beb3c2180e15e2c9e5528fea42fae9d34e85db5efb2ca953b8dd9cc0e5867` |
-| SBOM | SHA-256 `8171e7477fb5e1f9b3ea0a8e1b96a351d751597017973a5de77c3cc72c4ba0b7` |
-| Phase 4 campaign evidence | **None** — no rc.14 Phase 4 campaign phase has been executed; the row is `NOT_RUN` |
+| SBOM | SHA-256 `ead2d1b8ba301198fdcbde031dd796f987b37f1e9c98430437b9d9f89a65d01b` |
+| Phase 4 campaign evidence | **Bounded local harness only** — `evidence/rc14-qualification-campaign/phase4-fpfn-full/`: smoke `PASS` 47/47 and full `PASS` 141/141 (3 repeats, 0 blocked, 0 mismatches, cleanup/pins PASS; detection 90 TP / 0 FN, adjudicated benign 33 TN / 0 FP, enforcement 48 TP / 0 FN, shadow allowed 24/24, A13 12/12; `AMENDMENT_PHASE4_FPFN.md`). Official Phase 4 TP/FN/TN/FP adjudication remains **`NOT_RUN`/unresolved** — no independent adjudicator or signed disposition exists |
 
-Any authorized future rc.14 run must use these exact bytes and a fresh dated
-pre-registration. The historical rc.13 candidate (`3e90970e…` / object
+Any authorized future official rc.14 adjudication must use these exact bytes
+and a fresh dated pre-registration; the 2026-12-31 bounded harness run is not
+official TP/FN/TN/FP evidence. The historical rc.13 candidate (`3e90970e…` / object
 `45d1cd2f…`) had no Phase 4 run and does not transfer. The historical rc.12
 candidate (`c71522d2…` / object `45d1cd2f…`) had no Phase 4 run and does not
 transfer. The historical rc.11
@@ -120,8 +123,11 @@ name before any official count exists.
 1. **Freeze the package:** hash the evidence files, driver and manifest; verify
    `RESULT.txt`, `metadata.json`, `pin-checks.json` and `metrics.json`
    consistency; confirm recorded rc.14 SHA-256 artifact/object/SBOM unchanged.
-   No rc.14 Phase 4 evidence package exists yet; this workflow cannot begin
-   until an authorized rc.14 run produces one.
+   The bounded rc.14 local harness evidence exists under
+   `evidence/rc14-qualification-campaign/phase4-fpfn-full/`, but no official
+   evidence package, independent adjudicator or signed disposition exists yet;
+   this workflow cannot begin until an authorized official adjudication is
+   established.
 2. **Verify provenance:** inspect `driver.py` unit definitions and triggers;
    confirm the 141 expected units and that policies are pre-pinned; confirm no
    test was altered, rerun or selected after the fact.
@@ -157,8 +163,9 @@ name before any official count exists.
 ## 6. Status boundary
 
 No independent adjudicator, pre-registered official rule set, evidence-class
-decision, or signed disposition exists yet, and no rc.14 Phase 4 run has been
-executed. The historical rc.10 counts in §2.2 are recorded only to preserve the
-historical bounded evidence and scope a future review; they are not rc.14
-evidence. The row **official Phase 4 TP/FN/TN/FP adjudication** remains
+decision, or signed disposition exists yet. The rc.14 bounded local harness was
+executed on 2026-12-31 (full 141/141, 3 repeats; 0 blocked, 0 mismatches), but
+official Phase 4 TP/FN/TN/FP adjudication has not been performed. The historical
+rc.10 counts in §2.2 are recorded only to preserve the historical bounded
+evidence and scope a future review; they are not rc.14 evidence. The row **official Phase 4 TP/FN/TN/FP adjudication** remains
 `NOT_RUN`/unresolved; production remains `NOT QUALIFIED`.
